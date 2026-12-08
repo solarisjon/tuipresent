@@ -81,3 +81,140 @@ func TestEscapeBodyDoubledMarkDelimitersAreEscapedInPairs(t *testing.T) {
 		})
 	}
 }
+
+// A bullet, heading or list marker only has meaning at the start of a line
+// and when a space follows, so "#1", "-5" and "+20%" stay readable.
+func TestEscapeBodyEscapesLineStartMarkers(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"heading", "# Heading", "&#35; Heading"},
+		{"deep heading", "### Heading", "&#35;## Heading"},
+		{"bullet dash", "- item", "&#45; item"},
+		{"bullet plus", "+ item", "&#43; item"},
+		{"lone dash", "-", "&#45;"},
+		{"lone hash", "#", "&#35;"},
+		{"hashtag", "#1 priority", "#1 priority"},
+		{"negative number", "-5 degrees", "-5 degrees"},
+		{"growth", "+20% growth", "+20% growth"},
+		{"dash inside", "a - b + c # d", "a - b + c # d"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEscapeBodyEscapesOrderedListAndRuleStarts(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"dot", "1. first", "1&#46; first"},
+		{"paren", "1) first", "1&#41; first"},
+		{"year", "2024. A good year", "2024&#46; A good year"},
+		{"dot at end", "7.", "7&#46;"},
+		{"rule", "---", "&#45;--"},
+		{"spaced rule", "- - -", "&#45; - -"},
+		{"two dashes", "-- note", "&#45;- note"},
+		{"decimal", "3.14 is pi", "3.14 is pi"},
+		{"version", "1.5x growth", "1.5x growth"},
+		{"digits only", "2024 results", "2024 results"},
+		{"dot inside", "see 1. above", "see 1. above"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Four or more leading spaces make markdown code, so leading whitespace is
+// dropped (all of it: it is invisible in a paragraph anyway). Newlines become
+// spaces, and what follows the whitespace is still checked as a line start.
+func TestEscapeBodyFlattensNewlinesAndDropsLeadingWhitespace(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"four spaces", "    code", "code"},
+		{"tab", "\tcode", "code"},
+		{"two spaces", "  text", "text"},
+		{"marker after indent", "   - item", "&#45; item"},
+		{"newline", "line one\nline two", "line one line two"},
+		{"windows newline", "a\r\nb", "a b"},
+		{"old mac newline", "a\rb", "a b"},
+		{"blank line", "a\n\nb", "a  b"},
+		{"indent after newline", "a\n    - b", "a     - b"},
+		{"leading newline", "\n# x", "&#35; x"},
+		{"inner spaces kept", "a    b", "a    b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// A pipe would end a GFM table cell, so EscapeCell turns it into an entity on
+// top of everything EscapeBody does.
+func TestEscapeCellEscapesPipe(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"pipe", "a|b", "a&#124;b"},
+		{"pipes and markup", "x*y | z", "x&#42;y &#124; z"},
+		{"plain", "Q&A", "Q&amp;A"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeCell(tt.in); got != tt.want {
+				t.Errorf("EscapeCell(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEscapeBodyLeavesPipeAlone(t *testing.T) {
+	if got, want := EscapeBody("a | b"), "a | b"; got != want {
+		t.Errorf("EscapeBody() = %q, want %q", got, want)
+	}
+}
+
+// A raw fence would swallow every later end_slide in the deck (measured: one
+// slide instead of two), so a run of backticks or tildes never survives.
+func TestEscapeBodyNeverLeavesAFence(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"backticks", "```go", "&#96;&#96;&#96;go"},
+		{"tildes", "~~~", "&#126;&#126;&#126;"},
+		{"long run", "`````", "&#96;&#96;&#96;&#96;&#96;"},
+		{"indented", "   ```", "&#96;&#96;&#96;"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Ordinary slide text is not touched: no smart-punctuation step exists, so
+// quotes, dashes, symbols and non-Latin scripts pass through unchanged, and
+// only the three characters HTML cares about are escaped.
+func TestEscapeLeavesOrdinaryTextAlone(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"numbers", "Q3 revenue grew 50% year on year", "Q3 revenue grew 50% year on year"},
+		{"code words", "C++ and a=b and snake_case", "C++ and a=b and snake_case"},
+		{"typography", "“Curly quotes” — em dash · ellipsis…", "“Curly quotes” — em dash · ellipsis…"},
+		{"punctuation", "price: $5, #1 (really) {ok} a/b; c, d! e?", "price: $5, #1 (really) {ok} a/b; c, d! e?"},
+		{"scripts", "日本語のテキスト 🚀 größe", "日本語のテキスト 🚀 größe"},
+		{"subscripts", "x_1 + y_2 = z", "x_1 + y_2 = z"},
+		{"ampersand", "Q&A", "Q&amp;A"},
+		{"empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
