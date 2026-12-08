@@ -25,6 +25,10 @@ const (
 	// cardMaxArea: a filled rectangle behind text is a card only if it covers at
 	// most this share of the slide (a background panel is not a card).
 	cardMaxArea = 0.35
+	// markerMax: a bullet marker is a filled shape at most this share of H on a side.
+	markerMax = 0.045
+	// markerGap: a marker is at most this share of W from the line it marks.
+	markerGap = 0.03
 	// maxColumns is the most column groups tuipresent lays out in one row; more
 	// is refused (they would not fit, 15 cells each at 80 columns, and the
 	// reading order is anyone's guess).
@@ -84,6 +88,7 @@ const (
 	roleQuote       // the text after it: an italic pull-quote
 	roleAttribution // the first line after the quote: bold
 	roleAfterQuote  // every other line after the quote: a paragraph
+	roleBullet      // a line with a marker beside it: a list item
 )
 
 // placed is a shape of the slide, with its position in points and, for a text
@@ -143,12 +148,17 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 			w.add(subtitleBlocks(p.shape.Paragraphs)...)
 		}
 	}
+	var list listWriter
+	emit := func(bs ...string) { // a list ends where another block starts
+		w.body(append(list.finish(), bs...)...)
+	}
 	for _, p := range shapes {
 		switch p.shape.Kind {
 		case pptx.ShapeTextBox:
 			if p.row != nil {
 				if !p.row.written { // at its first text box in reading order
 					p.row.written = true
+					emit()
 					if w.resetPending { // a row right after a row: a spacer keeps them aligned
 						w.body("&#8203;")
 					}
@@ -159,24 +169,31 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 			}
 			switch p.role {
 			case roleParagraph, roleAfterQuote:
-				w.body(textBlocks(p.shape.Paragraphs)...)
+				emit(textBlocks(p.shape.Paragraphs)...)
 			case roleQuote:
-				w.body(quoteBlocks(p.shape.Paragraphs)...)
+				emit(quoteBlocks(p.shape.Paragraphs)...)
 			case roleAttribution:
-				w.body(boldBlocks(p.shape.Paragraphs)...)
+				emit(boldBlocks(p.shape.Paragraphs)...)
+			case roleBullet:
+				for _, para := range p.shape.Paragraphs {
+					if text := inlineMarkdown(para, EscapeBody, true); text != "" {
+						list.item(0, pptx.Bullet{Kind: pptx.BulletChar}, text)
+					}
+				}
 			}
 		case pptx.ShapePicture:
 			if line := c.pictureBlock(p.shape, n); line != "" {
-				w.body(line)
+				emit(line)
 			}
 		case pptx.ShapeTable:
 			if p.shape.Table != nil && len(p.shape.Table.Rows) > 0 {
-				w.body(tableBlock(p.shape.Table))
+				emit(tableBlock(p.shape.Table))
 			}
 		case pptx.ShapeSkipped:
 			c.warn(n, "%s skipped; tuipresent cannot show it", p.shape.SkipReason)
 		}
 	}
+	emit()
 	return w.chunk(s)
 }
 
@@ -202,7 +219,11 @@ func classify(shapes []*placed, slide pptx.Size) (refusal string) {
 	}
 	claimQuote(shapes, slide)
 	claimHeading(shapes, slide)
-	return claimColumns(shapes, slide)
+	if refusal := claimColumns(shapes, slide); refusal != "" {
+		return refusal
+	}
+	claimBullets(shapes, slide)
+	return ""
 }
 
 // claimHeading finds the title, and the eyebrow or subtitle above or under it.
@@ -236,6 +257,45 @@ func claimHeading(shapes []*placed, slide pptx.Size) {
 			}
 			break
 		}
+	}
+}
+
+// claimBullets finds a list drawn with markers: small filled shapes (a dot, a
+// square) right beside two or more lines of one font size. Those lines are list
+// items; the markers themselves are never written.
+func claimBullets(shapes []*placed, slide pptx.Size) {
+	var markers []*placed
+	for _, p := range shapes {
+		if p.shape.Kind == pptx.ShapeDecoration && p.shape.HasFrame && p.shape.Filled &&
+			p.width <= markerMax*slide.Height && p.height <= markerMax*slide.Height {
+			markers = append(markers, p)
+		}
+	}
+	var lines []*placed
+	for _, p := range shapes {
+		if !p.isText() || p.role != roleParagraph || p.row != nil {
+			continue
+		}
+		for _, m := range markers {
+			// To the left of the line, close to it, and level with the middle
+			// of its first line: from half a line above to a line below the marker.
+			gap, mid := p.left-(m.left+m.width), p.top+0.5*p.size
+			if gap >= 0 && gap <= markerGap*slide.Width && mid >= m.top-0.5*p.size && mid <= m.top+m.height+p.size {
+				lines = append(lines, p)
+				break
+			}
+		}
+	}
+	if len(lines) < 2 {
+		return
+	}
+	for _, l := range lines[1:] {
+		if !equalSize(l.size, lines[0].size) {
+			return
+		}
+	}
+	for _, l := range lines {
+		l.role = roleBullet
 	}
 }
 

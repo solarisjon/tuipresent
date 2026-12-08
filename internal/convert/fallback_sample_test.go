@@ -85,6 +85,16 @@ var sampleSlides = map[int]sampleSlide{
 		line(22.5, 157, 510, 348, 29, "Jon Bowman"),
 		line(18, 157, 536, 348, 24, "IT Leader & AI Evangelist for Non-Coders"),
 	}},
+	5: {notes: "Ground the talk in concrete, boring, believable examples.", shapes: []sampleShape{
+		line(19.5, 90, 208, 514, 25, "ON THE GROUND"),
+		line(51, 90, 245, 482, 115, "Small wins, every day"),
+		box(90, 393, 27, 27),
+		line(22.5, 132, 390, 438, 55, "A help desk lead triages tickets by asking, not scripting."),
+		box(90, 467, 27, 27),
+		line(22.5, 132, 464, 438, 55, "An onboarding coordinator drafts every welcome doc in minutes."),
+		box(90, 540, 27, 27),
+		line(22.5, 132, 537, 438, 81, "A project manager turns meeting notes into status updates on the walk back to their desk."),
+	}},
 	6: {notes: "Swap these figures for your own team's data before presenting.", shapes: []sampleShape{
 		line(19.5, 90, 75, 1386, 25, "BY THE NUMBERS"),
 		line(51, 90, 112, 1386, 63, "The shift behind the stories"),
@@ -237,6 +247,12 @@ func TestSampleSlide2TwoByTwoCardsAreTwoRowsOfColumns(t *testing.T) {
 
 func TestSampleSlide7FourLabelsWithTheirTextAreColumnsNotATimeline(t *testing.T) {
 	if warns := checkSampleSlide(t, 7); len(warns) != 0 {
+		t.Errorf("warnings = %q, want none", warns)
+	}
+}
+
+func TestSampleSlide5MarkersBesideSameSizeLinesMakeAList(t *testing.T) {
+	if warns := checkSampleSlide(t, 5); len(warns) != 0 {
 		t.Errorf("warnings = %q, want none", warns)
 	}
 }
