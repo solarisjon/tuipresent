@@ -152,22 +152,6 @@ func TestAnEmptyTitleWarnsAndNoTextIsPromoted(t *testing.T) {
 	}
 }
 
-func TestThemeOptionIsTheOnlyFrontMatter(t *testing.T) {
-	d := pptxtest.New()
-	d.AddSlide("titleOnly").Title("Hello")
-
-	cases := []struct{ theme, want string }{
-		{"", "Hello\n===\n"},
-		{"nord", "---\ntheme: nord\n---\n\nHello\n===\n"},
-		{"my theme: dark.yaml", "---\ntheme: 'my theme: dark.yaml'\n---\n\nHello\n===\n"},
-	}
-	for _, c := range cases {
-		if got := convertDeck(t, d, convert.Options{Theme: c.theme}).Markdown; got != c.want {
-			t.Errorf("theme %q: markdown:\n%s\nwant:\n%s", c.theme, got, c.want)
-		}
-	}
-}
-
 // lvl is a paragraph at list level n.
 func lvl(n int, text string) pptxtest.Paragraph {
 	p := pptxtest.P(text)
@@ -607,5 +591,42 @@ func TestAnImageOfUnknownFormatIsKeptAsABinFile(t *testing.T) {
 	}
 	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "image01.bin") {
 		t.Errorf("warnings = %q, want one naming image01.bin", res.Warnings)
+	}
+}
+
+// PowerPoint writes an empty notes body when the notes pane was opened and left
+// blank. It is not a note: nothing is written for it and it is not counted.
+func TestAnEmptyNotesBodyIsNotANote(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Blank notes").Notes(pptxtest.P(""))
+	d.AddSlide("titleOnly").Title("Spaces only").Notes(pptxtest.P("   "), pptxtest.P(""))
+	d.AddSlide("titleOnly").Title("Real notes").Notes(pptxtest.P("said"))
+
+	res := convertDeck(t, d, convert.Options{})
+
+	want := "Blank notes\n===\n\n<!-- end_slide -->\n\nSpaces only\n===\n\n<!-- end_slide -->\n\nReal notes\n===\n\n<!-- speaker_note:\nsaid\n-->\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if res.Notes != 1 {
+		t.Errorf("Notes = %d, want 1", res.Notes)
+	}
+	if err := convert.Verify(res.Markdown, res.Slides, res.Notes); err != nil {
+		t.Errorf("Verify: %v", err)
+	}
+}
+
+func TestAPresentationWithNoSlidesLeftIsAnError(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Only slide").Hide()
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = convert.Deck(p, convert.Options{})
+
+	if err == nil || err.Error() != "no slides to convert" {
+		t.Errorf("error = %v, want \"no slides to convert\"", err)
 	}
 }

@@ -31,6 +31,11 @@ type importOpts struct {
 	// here so that runImport owns the conflict check.
 	check, dump, notes, installSkill, printSkill bool
 	export                                       string // -export MODE
+
+	// verify checks that the deck reads back as converted; nil means
+	// convert.Verify. A correct converter cannot be made to fail it, so a test
+	// injects one to see what the CLI does then.
+	verify func(markdown string, slides, notes int) error
 }
 
 // conflicts names the flags set that -import cannot be combined with.
@@ -84,10 +89,6 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if res.Slides == 0 {
-		fmt.Fprintln(stderr, "no slides to convert")
-		return 1
-	}
 	markdown := themeFrontMatter(theme, out) + res.Markdown
 	if !o.force {
 		if err := refuseExisting(out, assetsDir, len(res.Assets) > 0); err != nil {
@@ -99,7 +100,11 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 	// converted is the converter's bug, not the user's. It is still written,
 	// so the work is not lost, and the exit status says it is suspect.
 	status := 0
-	if err := convert.Verify(markdown, res.Slides, res.Notes); err != nil {
+	verify := o.verify
+	if verify == nil {
+		verify = convert.Verify
+	}
+	if err := verify(markdown, res.Slides, res.Notes); err != nil {
 		fmt.Fprintf(stderr, "internal error: %v\nthe deck does not read back as converted; please report this as a bug, with the .pptx if you can share it: https://github.com/solarisjon/tuipresent/issues\n", err)
 		status = 1
 	}

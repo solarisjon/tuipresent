@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -477,35 +478,38 @@ func TestImportForceReplacesASymlinkInsteadOfWritingThroughIt(t *testing.T) {
 	}
 }
 
-// A notes slide whose body holds only an empty paragraph, which PowerPoint
-// writes for a slide whose notes pane was opened and left blank, is how a
-// verification mismatch reaches the CLI through the public seams today: the
-// converter counts the slide as one with notes but writes no note. Should the
-// converter stop miscounting, this test needs another input that makes the
-// parsed deck differ from what the converter reports.
+// A deck that does not read back as converted is the converter's bug. The CLI
+// still writes it, says so, and exits 1. A correct converter cannot be made to
+// produce one, so the verifier is injected.
 func TestImportStillWritesTheDeckWhenVerificationFails(t *testing.T) {
 	d := pptxtest.New()
-	d.AddSlide("obj").Title("First").
-		Placeholder(pptxtest.PH{Idx: 1}, pptxtest.P("one")).
-		Notes(pptxtest.P(""))
-	in := filepath.Join(t.TempDir(), "blank-notes.pptx")
+	d.AddSlide("obj").Title("First").Placeholder(pptxtest.PH{Idx: 1}, pptxtest.P("one"))
+	in := filepath.Join(t.TempDir(), "deck.pptx")
 	if err := d.WriteFile(in); err != nil {
 		t.Fatal(err)
 	}
 	cwd := t.TempDir()
+	var gotSlides, gotNotes int
+	verify := func(markdown string, slides, notes int) error {
+		gotSlides, gotNotes = slides, notes
+		return errors.New("expected 1 slides, parsed 2")
+	}
 
-	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}})
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}, verify: verify})
 
 	if code != 1 {
 		t.Errorf("exit %d, want 1", code)
 	}
-	if !strings.Contains(stderr, "internal error: expected 1 slides with notes, parsed 0") || !strings.Contains(stderr, "bug") {
+	if !strings.Contains(stderr, "internal error: expected 1 slides, parsed 2") || !strings.Contains(stderr, "bug") {
 		t.Errorf("stderr %q should start an internal error with the mismatch and ask for a bug report", stderr)
 	}
-	if want := "wrote blank-notes.md: 1 slide, 0 warnings\n"; stdout != want {
+	if want := "wrote deck.md: 1 slide, 0 warnings\n"; stdout != want {
 		t.Errorf("stdout %q, want %q", stdout, want)
 	}
-	if d, err := deck.Load(filepath.Join(cwd, "blank-notes.md")); err != nil || len(d.Slides) != 1 {
+	if gotSlides != 1 || gotNotes != 0 {
+		t.Errorf("verifier got %d slides and %d notes, want the converter's 1 and 0", gotSlides, gotNotes)
+	}
+	if d, err := deck.Load(filepath.Join(cwd, "deck.md")); err != nil || len(d.Slides) != 1 {
 		t.Errorf("the deck was not written: %v", err)
 	}
 }

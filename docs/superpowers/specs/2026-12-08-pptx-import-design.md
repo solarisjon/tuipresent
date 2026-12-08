@@ -38,7 +38,7 @@ Three units with one job each.
 |---|---|---|
 | `internal/pptx` | Open the file and return a neutral model: `Presentation{SlideSize, Slides}`; each slide has `Hidden`, `Notes`, and `Shapes`, with placeholder kind, resolved paragraphs and runs (text, bold, italic, link, break), resolved list level and bullet kind, resolved font size, frame in slide-relative units, and picture, table and group data. It hides zip, XML, relationships, layout and master inheritance, `mc:AlternateContent` and Strict detection. | stdlib only |
 | `internal/convert` | Turn the model into deck markdown plus an asset list plus warnings. Contains the placeholder mapper, the fallback classifier, the escaper and the markdown writer. Pure: no file or terminal access. | `internal/pptx` |
-| `cmd/tuipresent/import.go` | Flags, file writing, the verification pass, the summary. | the two above, `internal/deck`, `internal/render`, `internal/report` |
+| `cmd/tuipresent/import.go` | Flags, the front matter, file writing, the verification pass, the summary. | the two above, `internal/deck`, `internal/render`, `internal/report` |
 
 Data flow: `.pptx` -> `pptx.Open` -> model -> `convert.Deck` -> markdown + assets + warnings -> write assets, verify, write deck.
 
@@ -108,7 +108,7 @@ Refuse to guess, emit plain paragraphs and one warning: a title-size tie; column
 | Hidden slide (`show="0"`) | Skipped, with a stderr line. Its notes go with it. |
 | Empty title | Untitled slide; the slide's text is never promoted. One warning. |
 | First slide / cover | Always a normal slide (`jump_to_middle`, title, subtitle). Front-matter `title:` is never used: a cover cannot carry notes (`parse.go`), and with `author` but no `title` the footer prints a stray separator. No `author`, `title` or `date` is written. |
-| Front matter | Only `theme:` when `-theme` is given. If it would be empty, there is none. |
+| Front matter | Written by the CLI, not by `convert`: only `theme:`, and only when `-theme` is given. A built-in is `theme: NAME`; a theme file is a `theme:` mapping with a `path:` relative to the deck, which is how a deck reads it. An unknown theme name or an unreadable theme file is an error (exit 1), unlike the presenter, which only warns. |
 | Title over 72 cells | Titles never wrap and would overflow. It becomes a bold paragraph, the slide is untitled, one warning. |
 | `title_size` | Never emitted: it needs about 12 characters at 80 columns. |
 | Slide with only notes | Kept (it is a valid blank slide that carries the notes). |

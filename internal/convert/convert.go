@@ -1,13 +1,13 @@
 package convert
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"path"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"gopkg.in/yaml.v3"
 
 	"github.com/solarisjon/tuipresent/internal/pptx"
 )
@@ -18,8 +18,6 @@ const maxLineCells = 72
 
 // Options are the settings of a conversion.
 type Options struct {
-	// Theme is written into the front matter when it is not empty.
-	Theme string
 	// AssetsDir is the directory part of every image reference, relative to
 	// the deck, for example "deck_assets".
 	AssetsDir string
@@ -61,21 +59,11 @@ func Deck(p *pptx.Presentation, opt Options) (Result, error) {
 			res.Notes++
 		}
 	}
-	res.Markdown = frontMatter(opt.Theme) + strings.Join(chunks, "\n<!-- end_slide -->\n\n")
+	if res.Slides == 0 {
+		return Result{}, errors.New("no slides to convert")
+	}
+	res.Markdown = strings.Join(chunks, "\n<!-- end_slide -->\n\n")
 	return res, nil
-}
-
-// frontMatter is the deck's front matter: only the theme, and nothing at all
-// without one. The YAML encoder quotes a theme file path that needs it.
-func frontMatter(theme string) string {
-	if theme == "" {
-		return ""
-	}
-	y, err := yaml.Marshal(map[string]string{"theme": theme})
-	if err != nil { // a string map cannot fail to encode
-		return ""
-	}
-	return "---\n" + string(y) + "---\n\n"
 }
 
 // converter carries what a conversion collects as it goes.
@@ -185,10 +173,11 @@ func (c *converter) slideChunk(s pptx.Slide, n int) (string, bool) {
 	for _, para := range s.Notes {
 		notes = append(notes, paragraphText(para))
 	}
-	if note := EscapeNote(strings.Join(notes, "\n\n")); note != "" {
+	note := EscapeNote(strings.Join(notes, "\n\n"))
+	if note != "" {
 		blocks = append(blocks, "<!-- speaker_note:\n"+note+"\n-->")
 	}
-	return strings.Join(blocks, "\n\n") + "\n", len(s.Notes) > 0
+	return strings.Join(blocks, "\n\n") + "\n", note != ""
 }
 
 // titleBlock is the setext title of a slide, or nothing for an empty title, or
