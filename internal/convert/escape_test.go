@@ -402,3 +402,22 @@ func TestEscapeTitleOfThreeDashesIsNotFrontMatter(t *testing.T) {
 		t.Errorf("EscapeTitle() = %q, want %q", got, want)
 	}
 }
+
+func TestEscapeLinkDest(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"https://example.com/spec?a=1&b=2#top", "https://example.com/spec?a=1&b=2#top"}, // nothing to change, & stays
+		{"https://x.com/a b", "https://x.com/a%20b"},
+		{"https://x.com/a(b)", "https://x.com/a%28b%29"},
+		{"https://x.com/<a>", "https://x.com/%3Ca%3E"},
+		{`https://x.com/a\b`, "https://x.com/a%5Cb"},
+		{"https://x.com/a\nb\tc", "https://x.com/a%0Ab%09c"},
+		{"https://x.com/100%25", "https://x.com/100%25"}, // an existing escape is left alone
+		{"mailto:jane@example.com", "mailto:jane@example.com"},
+		{"https://x.com/café", "https://x.com/café"},
+	}
+	for _, c := range cases {
+		if got := EscapeLinkDest(c.in); got != c.want {
+			t.Errorf("EscapeLinkDest(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

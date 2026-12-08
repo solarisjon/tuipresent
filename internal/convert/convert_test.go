@@ -163,3 +163,166 @@ func TestThemeOptionIsTheOnlyFrontMatter(t *testing.T) {
 		}
 	}
 }
+
+// lvl is a paragraph at list level n.
+func lvl(n int, text string) pptxtest.Paragraph {
+	p := pptxtest.P(text)
+	p.Level = n
+	return p
+}
+
+func TestBulletsNestByLevelAndASkippedLevelIsClamped(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Nesting").Placeholder(pptxtest.PH{Idx: 1},
+		lvl(0, "a"), lvl(1, "b"), lvl(2, "c"), lvl(2, "d"), lvl(0, "e"), lvl(2, "f skips a level"), lvl(1, "g"))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := `Nesting
+===
+
+* a
+  * b
+    * c
+    * d
+* e
+  * f skips a level
+  * g
+`
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// numbered is a paragraph with an automatic number.
+func numbered(level int, typ string, startAt int, text string) pptxtest.Paragraph {
+	p := lvl(level, text)
+	p.PPr = pptxtest.BuAutoNum(typ, startAt)
+	return p
+}
+
+func TestNumberedItemsContinueAcrossNestedItemsAndRestartAtStartAt(t *testing.T) {
+	plain := pptxtest.P("Unnumbered remark")
+	plain.PPr = pptxtest.BuNone
+	dash := pptxtest.P("Explicit dash bullet")
+	dash.PPr = pptxtest.BuChar("–")
+
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Steps").Placeholder(pptxtest.PH{Idx: 1},
+		numbered(0, "arabicPeriod", 0, "First"),
+		numbered(0, "arabicPeriod", 0, "Second"),
+		numbered(1, "alphaLcParenR", 0, "Sub a"),
+		numbered(1, "alphaLcParenR", 0, "Sub b"),
+		numbered(0, "arabicPeriod", 0, "Third (continues)"),
+		numbered(1, "alphaLcParenR", 0, "Sub c restarts at one"),
+		plain,
+		numbered(0, "arabicPeriod", 5, "Restarted at five"),
+		numbered(0, "arabicPeriod", 5, "Six"),
+		dash)
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := `Steps
+===
+
+1. First
+2. Second
+   1. Sub a
+   2. Sub b
+3. Third (continues)
+   1. Sub c restarts at one
+
+Unnumbered remark
+
+5. Restarted at five
+6. Six
+
+* Explicit dash bullet
+`
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestANewStartAtRestartsTheNumberingEvenWithoutAParagraphBetween(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Two lists").Placeholder(pptxtest.PH{Idx: 1},
+		numbered(0, "arabicPeriod", 0, "a"), numbered(0, "arabicPeriod", 0, "b"),
+		numbered(0, "arabicPeriod", 7, "c"), numbered(0, "arabicPeriod", 7, "d"))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := "Two lists\n===\n\n1. a\n2. b\n7. c\n8. d\n"
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestInlineFormattingMarkersHugTheirTextAndMergeAdjacentRuns(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Marks").Placeholder(pptxtest.PH{Idx: 1},
+		pptxtest.Runs(pptxtest.Run{Text: "Plan", Bold: true}, pptxtest.Run{Text: " the "}, pptxtest.Run{Text: "work", Italic: true}),
+		pptxtest.Runs(pptxtest.Run{Text: "Ship", Bold: true}, pptxtest.Run{Text: "ping", Bold: true}, pptxtest.Run{Text: " "},
+			pptxtest.Run{Text: "faster ", Bold: true}, pptxtest.Run{Text: "now"}),
+		pptxtest.Runs(pptxtest.Run{Text: "old", Strike: true}, pptxtest.Run{Text: " "}, pptxtest.Run{Text: "both", Bold: true, Italic: true}),
+		pptxtest.Runs(pptxtest.Run{Text: "  ", Bold: true}, pptxtest.Run{Text: "spaces only are not bold"}),
+		pptxtest.Runs(pptxtest.Run{Text: "a*b", Bold: true}, pptxtest.Run{Text: " c*d"}))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := `Marks
+===
+
+* **Plan** the *work*
+* **Shipping** **faster** now
+* ~~old~~ ***both***
+* spaces only are not bold
+* **a&#42;b** c&#42;d
+`
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTrailingWhitespaceIsNotCarriedIntoTheDeck(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Edges").Placeholder(pptxtest.PH{Idx: 1},
+		pptxtest.P("ends in spaces   "),
+		pptxtest.Runs(pptxtest.Run{Text: "bold at the end ", Bold: true}, pptxtest.Run{Text: "  "}))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := "Edges\n===\n\n* ends in spaces\n* **bold at the end**\n"
+	if got != want {
+		t.Errorf("markdown:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestExternalLinksBecomeMarkdownLinksAndInternalLinksArePlainText(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Links").Placeholder(pptxtest.PH{Idx: 1},
+		pptxtest.Runs(pptxtest.Run{Text: "Design: "}, pptxtest.Run{Text: "the spec", Link: "https://example.com/spec?a=1&b=2"}),
+		pptxtest.Runs(pptxtest.Run{Text: "the ", Link: "https://x.com/a b(c)"}, pptxtest.Run{Text: "docs", Link: "https://x.com/a b(c)", Bold: true}, pptxtest.Run{Text: " ok"}),
+		pptxtest.Runs(pptxtest.Run{Text: "see "}, pptxtest.Run{Text: "next slide", LinkSlide: 2}),
+		pptxtest.Runs(pptxtest.Run{Text: " edge ", Link: "https://x.com"}, pptxtest.Run{Text: "[x]"}))
+	d.AddSlide("titleOnly").Title("Next")
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := `Links
+===
+
+* Design: [the spec](https://example.com/spec?a=1&b=2)
+* [the **docs**](https://x.com/a%20b%28c%29) ok
+* see next slide
+* [edge](https://x.com) &#91;x&#93;
+
+<!-- end_slide -->
+
+Next
+===
+`
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}

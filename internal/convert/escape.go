@@ -218,3 +218,19 @@ func EscapeNote(s string) string {
 	flush()
 	return strings.Join(paras, "\n\n")
 }
+
+// EscapeLinkDest makes a URL safe as the destination of a markdown link:
+// spaces, parentheses, angle brackets, backslashes and control characters are
+// percent-encoded, nothing else is touched. It is not entity-escaped: an entity
+// in a destination would be decoded into a different address.
+func EscapeLinkDest(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == ' ' || r == '(' || r == ')' || r == '<' || r == '>' || r == '\\' || r < 0x20 || r == 0x7f {
+			fmt.Fprintf(&b, "%%%02X", r) // all of these are ASCII
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}

@@ -134,26 +134,20 @@ func (c *converter) titleBlock(sh pptx.Shape, n int) []string {
 // textBlocks writes paragraphs as markdown blocks: consecutive paragraphs
 // with a bullet form one list, every other paragraph is a block of its own.
 func textBlocks(paras []pptx.Paragraph) []string {
-	var blocks, list []string
-	flush := func() {
-		if len(list) > 0 {
-			blocks = append(blocks, strings.Join(list, "\n"))
-			list = nil
-		}
-	}
+	var blocks []string
+	var list listWriter
 	for _, para := range paras {
-		text := EscapeBody(paragraphText(para))
+		text := inlineMarkdown(para, EscapeBody)
 		switch {
-		case text == "":
+		case strings.TrimSpace(text) == "":
 		case para.Bullet.Kind != pptx.BulletNone:
-			list = append(list, "* "+text)
+			list.item(para.Level, para.Bullet, text)
 		default:
-			flush()
+			blocks = append(blocks, list.finish()...)
 			blocks = append(blocks, text)
 		}
 	}
-	flush()
-	return blocks
+	return append(blocks, list.finish()...)
 }
 
 // paragraphText is the text of a paragraph's runs, a line break being a space.
