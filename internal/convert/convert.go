@@ -315,13 +315,23 @@ func (c columns) at(i int) (first, in bool) {
 
 // blocks writes the column layout.
 func (c columns) blocks(s pptx.Slide) []string {
-	widths := strings.TrimSuffix(strings.Repeat("1, ", len(c)), ", ")
-	out := []string{"<!-- column_layout: [" + widths + "] -->"}
+	cells := make([][]string, len(c))
 	for n, col := range c {
-		out = append(out, fmt.Sprintf("<!-- column: %d -->", n))
 		for _, j := range col {
-			out = append(out, textBlocks(s.Shapes[j].Paragraphs)...)
+			cells[n] = append(cells[n], textBlocks(s.Shapes[j].Paragraphs)...)
 		}
+	}
+	return columnLayout(cells)
+}
+
+// columnLayout writes a row of columns of equal width, the blocks of cell n
+// being column n.
+func columnLayout(cells [][]string) []string {
+	widths := strings.TrimSuffix(strings.Repeat("1, ", len(cells)), ", ")
+	out := []string{"<!-- column_layout: [" + widths + "] -->"}
+	for n, cell := range cells {
+		out = append(out, fmt.Sprintf("<!-- column: %d -->", n))
+		out = append(out, cell...)
 	}
 	return out
 }

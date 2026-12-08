@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"sort"
@@ -18,6 +19,16 @@ import (
 const (
 	// glyphMin: a quotation mark this big (a share of H) opens a pull-quote.
 	glyphMin = 0.10
+	// rowDY: groups are in one row when their tops are within this share of
+	// their font size.
+	rowDY = 0.25
+	// cardMaxArea: a filled rectangle behind text is a card only if it covers at
+	// most this share of the slide (a background panel is not a card).
+	cardMaxArea = 0.35
+	// maxColumns is the most column groups tuipresent lays out in one row; more
+	// is refused (they would not fit, 15 cells each at 80 columns, and the
+	// reading order is anyone's guess).
+	maxColumns = 4
 	// eyebrowMaxRatio: an eyebrow is at most this share of T.
 	eyebrowMaxRatio = 0.5
 	// eyebrowGap: an eyebrow's top is less than this many T above the title's
@@ -83,6 +94,7 @@ type placed struct {
 	text                     string  // the paragraphs of a text box, joined by a space
 	size                     float64 // the largest font size of a text box
 	role                     role
+	row                      *columnRow // the row of columns the text box is in, if any
 }
 
 func (p *placed) isText() bool { return p.shape.Kind == pptx.ShapeTextBox }
@@ -94,7 +106,7 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 	var shapes []*placed
 	for _, sh := range s.Shapes {
 		switch sh.Kind {
-		case pptx.ShapeTextBox, pptx.ShapePicture, pptx.ShapeTable, pptx.ShapeSkipped:
+		case pptx.ShapeTextBox, pptx.ShapePicture, pptx.ShapeTable, pptx.ShapeSkipped, pptx.ShapeDecoration:
 			p := &placed{shape: sh, left: sh.Frame.X * size.Width, top: sh.Frame.Y * size.Height,
 				width: sh.Frame.Width * size.Width, height: sh.Frame.Height * size.Height}
 			if p.isText() {
@@ -113,27 +125,38 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 		return shapes[i].left < shapes[j].left
 	})
 	var w slideBlocks
-	if sizesUnresolved(shapes) {
-		c.warn(n, "font sizes cannot be resolved, so the structure is not guessed; written as plain paragraphs in reading order")
-	} else {
-		classify(shapes, size)
-		if centred(shapes, size) {
-			w.add("<!-- jump_to_middle -->")
-		}
+	if reason := classify(shapes, size); reason != "" {
+		c.warn(n, "%s, so the structure is not guessed; written as plain paragraphs in reading order", reason)
 		for _, p := range shapes {
-			if p.role == roleTitle {
-				w.add(c.titleBlock(p.shape, n)...)
-			}
+			p.role, p.row = roleParagraph, nil
 		}
-		for _, p := range shapes {
-			if p.role == roleEyebrow || p.role == roleSubtitle {
-				w.add(subtitleBlocks(p.shape.Paragraphs)...)
-			}
+	} else if centred(shapes, size) {
+		w.add("<!-- jump_to_middle -->")
+	}
+	for _, p := range shapes {
+		if p.role == roleTitle {
+			w.add(c.titleBlock(p.shape, n)...)
+		}
+	}
+	for _, p := range shapes {
+		if p.role == roleEyebrow || p.role == roleSubtitle {
+			w.add(subtitleBlocks(p.shape.Paragraphs)...)
 		}
 	}
 	for _, p := range shapes {
 		switch p.shape.Kind {
 		case pptx.ShapeTextBox:
+			if p.row != nil {
+				if !p.row.written { // at its first text box in reading order
+					p.row.written = true
+					if w.resetPending { // a row right after a row: a spacer keeps them aligned
+						w.body("&#8203;")
+					}
+					w.body(columnLayout(p.row.blocks())...)
+					w.resetPending = true
+				}
+				continue
+			}
 			switch p.role {
 			case roleParagraph, roleAfterQuote:
 				w.body(textBlocks(p.shape.Paragraphs)...)
@@ -171,10 +194,19 @@ func textAndSize(sh pptx.Shape) (string, float64) {
 	return strings.Join(parts, " "), size
 }
 
-// classify decides which text boxes are the title and the eyebrow. shapes are in
-// reading order.
-func classify(shapes []*placed, slide pptx.Size) {
+// classify decides what the text boxes are, in reading order, and says why it
+// cannot if the slide is one to refuse. It sets the roles and rows of shapes.
+func classify(shapes []*placed, slide pptx.Size) (refusal string) {
+	if sizesUnresolved(shapes) {
+		return "a font size cannot be resolved"
+	}
 	claimQuote(shapes, slide)
+	claimHeading(shapes, slide)
+	return claimColumns(shapes, slide)
+}
+
+// claimHeading finds the title, and the eyebrow or subtitle above or under it.
+func claimHeading(shapes []*placed, slide pptx.Size) {
 	var title *placed
 	for _, p := range shapes {
 		if p.isText() && p.role == roleParagraph && letterCount(p.text) >= 2 && !isNumeric(p.text) && (title == nil || p.size > title.size) {
@@ -205,6 +237,170 @@ func classify(shapes []*placed, slide pptx.Size) {
 			break
 		}
 	}
+}
+
+// group is text boxes that belong together in one column: a stack of boxes
+// that share a column edge or centre.
+type group struct {
+	items     []*placed // in reading order
+	left, top float64   // where the group starts
+	size      float64   // its largest font size
+}
+
+// columnRow is a row of two to four groups, written as a column layout.
+type columnRow struct {
+	groups  []group // left to right
+	written bool
+}
+
+// blocks are the blocks of each column of the row: its text boxes in reading
+// order, each as paragraphs of its own.
+func (r *columnRow) blocks() [][]string {
+	cells := make([][]string, len(r.groups))
+	for i, g := range r.groups {
+		for _, p := range g.items {
+			cells[i] = append(cells[i], textBlocks(p.shape.Paragraphs)...)
+		}
+	}
+	return cells
+}
+
+// claimColumns finds the stacks of text boxes that sit side by side and puts
+// each row of two to four of them in a columnRow. A slide whose stacks do not
+// share one pattern of font sizes, or with a row of more than maxColumns, is
+// refused.
+func claimColumns(shapes []*placed, slide pptx.Size) (refusal string) {
+	var rest []*placed
+	for _, p := range shapes {
+		if p.isText() && p.role == roleParagraph {
+			rest = append(rest, p)
+		}
+	}
+	groups := cards(shapes, rest, slide)
+	if len(groups) < 2 {
+		groups = stacks(rest, slide)
+	}
+	if len(groups) < 2 {
+		return ""
+	}
+	for _, g := range groups[1:] {
+		if !sameTemplate(groups[0], g) {
+			return "the column groups do not share one pattern of font sizes"
+		}
+	}
+	for _, row := range rowsOf(groups) {
+		if len(row) > maxColumns {
+			return fmt.Sprintf("there are more than %d column groups in a row", maxColumns)
+		}
+		if len(row) < 2 {
+			continue
+		}
+		r := &columnRow{groups: row}
+		for _, g := range row {
+			for _, p := range g.items {
+				p.row = r
+			}
+		}
+	}
+	return ""
+}
+
+// cards groups text boxes by the filled rectangle around them. A text box is in
+// the smallest rectangle that holds its centre, and a rectangle with two or more
+// text boxes is a card.
+func cards(shapes, items []*placed, slide pptx.Size) []group {
+	var panels []*placed
+	for _, p := range shapes {
+		sh := p.shape
+		if sh.Kind == pptx.ShapeDecoration && sh.HasFrame && sh.Filled && (sh.Geometry == "rect" || sh.Geometry == "roundRect") &&
+			p.width*p.height <= cardMaxArea*slide.Width*slide.Height {
+			panels = append(panels, p)
+		}
+	}
+	inside := map[*placed][]*placed{}
+	for _, t := range items {
+		cx, cy := t.left+t.width/2, t.top+t.height/2
+		var best *placed
+		for _, r := range panels {
+			if cx >= r.left && cx <= r.left+r.width && cy >= r.top && cy <= r.top+r.height &&
+				(best == nil || r.width*r.height < best.width*best.height) {
+				best = r
+			}
+		}
+		if best != nil {
+			inside[best] = append(inside[best], t)
+		}
+	}
+	var groups []group
+	for _, r := range panels { // reading order
+		if len(inside[r]) < 2 {
+			continue
+		}
+		g := group{items: inside[r], left: r.left, top: r.top}
+		for _, t := range g.items {
+			g.size = max(g.size, t.size)
+		}
+		groups = append(groups, g)
+	}
+	return groups
+}
+
+// stacks groups text boxes (in reading order) that are in one column, and keeps
+// the groups of two or more: a lone box is a line of its own, not a column.
+func stacks(items []*placed, slide pptx.Size) []group {
+	var cols [][]*placed
+next:
+	for _, p := range items {
+		for i := range cols {
+			if sameColumn(cols[i][0], p, slide) {
+				cols[i] = append(cols[i], p)
+				continue next
+			}
+		}
+		cols = append(cols, []*placed{p})
+	}
+	var groups []group
+	for _, col := range cols {
+		if len(col) < 2 {
+			continue
+		}
+		g := group{items: col, left: col[0].left, top: col[0].top}
+		for _, p := range col {
+			g.size = max(g.size, p.size)
+		}
+		groups = append(groups, g)
+	}
+	return groups
+}
+
+// sameTemplate reports whether two groups have the same font sizes, box by box.
+func sameTemplate(a, b group) bool {
+	if len(a.items) != len(b.items) {
+		return false
+	}
+	for i := range a.items {
+		if !equalSize(a.items[i].size, b.items[i].size) {
+			return false
+		}
+	}
+	return true
+}
+
+// rowsOf puts groups whose tops are within rowDY of their font size into rows,
+// each row from left to right. groups are in reading order.
+func rowsOf(groups []group) [][]group {
+	var rows [][]group
+	for _, g := range groups {
+		if n := len(rows); n > 0 && g.top-rows[n-1][0].top <= rowDY*rows[n-1][0].size {
+			rows[n-1] = append(rows[n-1], g)
+			continue
+		}
+		rows = append(rows, []group{g})
+	}
+	for _, row := range rows {
+		sort.SliceStable(row, func(i, j int) bool { return row[i].left < row[j].left })
+	}
+	return rows
 }
 
 // claimQuote finds a pull-quote: a text box whose whole text is one opening

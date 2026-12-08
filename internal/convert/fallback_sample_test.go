@@ -52,6 +52,26 @@ var sampleSlides = map[int]sampleSlide{
 		line(25.5, 180, 524, 368, 33, "Jon Bowman"),
 		line(19.5, 180, 554, 368, 25, "IT Leader · AI Evangelist for Non-Coders"),
 	}},
+	2: {notes: "Walk through the shape of the talk before diving in.", shapes: []sampleShape{
+		line(19.5, 90, 75, 1386, 25, "AGENDA"),
+		line(54, 90, 112, 1386, 66, "What we’ll cover today"),
+		box(90, 230, 615, 244),
+		line(48, 123, 263, 59, 51, "01"),
+		line(25.5, 200, 263, 482, 33, "Why the coding wall never had to exist"),
+		line(19.5, 200, 302, 482, 25, "The fear that stops good people before they try."),
+		box(735, 230, 615, 244),
+		line(48, 768, 263, 64, 51, "02"),
+		line(25.5, 850, 263, 485, 33, "What’s already changed on the ground"),
+		line(19.5, 850, 302, 485, 25, "Real teams, real tickets, real time back."),
+		box(90, 505, 615, 244),
+		line(48, 123, 538, 66, 51, "03"),
+		line(25.5, 207, 538, 473, 33, "Where the numbers say we’re headed"),
+		line(19.5, 207, 577, 473, 25, "The shift is bigger than any one team."),
+		box(735, 505, 615, 244),
+		line(48, 768, 538, 67, 51, "04"),
+		line(25.5, 853, 538, 339, 33, "What you can try this week"),
+		line(19.5, 853, 577, 339, 25, "Small, low-risk starting points."),
+	}},
 	3: {notes: "Land the emotional truth: fear of code, not lack of ability, is the barrier.", shapes: []sampleShape{
 		box(-120, -150, 390, 390),
 		line(19.5, 120, 297, 1320, 25, "SECTION 01"),
@@ -64,6 +84,40 @@ var sampleSlides = map[int]sampleSlide{
 		box(135, 513, 4, 42),
 		line(22.5, 157, 510, 348, 29, "Jon Bowman"),
 		line(18, 157, 536, 348, 24, "IT Leader & AI Evangelist for Non-Coders"),
+	}},
+	6: {notes: "Swap these figures for your own team's data before presenting.", shapes: []sampleShape{
+		line(19.5, 90, 75, 1386, 25, "BY THE NUMBERS"),
+		line(51, 90, 112, 1386, 63, "The shift behind the stories"),
+		box(90, 292, 297, 360),
+		line(34.5, 184, 670, 119, 43, "6.5 hrs"),
+		line(18, 122, 729, 232, 24, "saved per person, per week"),
+		box(411, 220, 297, 432),
+		line(34.5, 524, 670, 76, 43, "72%"),
+		line(18, 421, 729, 276, 24, "of tickets triaged without a script"),
+		box(732, 377, 297, 275),
+		line(34.5, 850, 670, 66, 43, "140"),
+		line(18, 744, 729, 272, 24, "non-coders onboarded this year"),
+		box(1053, 440, 297, 211),
+		line(34.5, 1182, 670, 43, 43, "31"),
+		line(18, 1044, 729, 314, 24, "teams running their own automations"),
+	}},
+	7: {notes: "Set expectations for what's coming, keep it concrete and dated.", shapes: []sampleShape{
+		line(19.5, 90, 75, 1386, 25, "LOOKING AHEAD"),
+		line(51, 90, 112, 1386, 63, "Where we’re headed from here"),
+		box(90, 409, 1260, 3),
+		box(90, 409, 579, 3),
+		box(90, 454, 30, 30),
+		line(19.5, 90, 505, 326, 25, "NOW"),
+		line(19.5, 90, 534, 305, 48, "A no-code AI toolkit for every new hire"),
+		box(411, 454, 30, 30),
+		line(19.5, 411, 505, 326, 25, "NEXT QUARTER"),
+		line(19.5, 411, 534, 305, 48, "Office hours for teams trying their first automation"),
+		box(732, 454, 30, 30),
+		line(19.5, 732, 505, 326, 25, "THIS YEAR"),
+		line(19.5, 732, 534, 305, 48, "An internal library of prompts, by department"),
+		box(1053, 454, 30, 30),
+		line(19.5, 1053, 505, 326, 25, "BEYOND"),
+		line(19.5, 1053, 534, 305, 48, "Every team fluent, no coding degree required"),
 	}},
 	8: {notes: "End on the invitation, not a summary. Leave contact info up as people file out.", shapes: []sampleShape{
 		box(-165, 525, 465, 465),
@@ -165,6 +219,24 @@ func TestSampleSlide8ClosingWithoutAnEyebrow(t *testing.T) {
 
 func TestSampleSlide4QuoteWithItsAttribution(t *testing.T) {
 	if warns := checkSampleSlide(t, 4); len(warns) != 0 {
+		t.Errorf("warnings = %q, want none", warns)
+	}
+}
+
+func TestSampleSlide6FourStatsInOneRowAndTheBarsAreNotAChart(t *testing.T) {
+	if warns := checkSampleSlide(t, 6); len(warns) != 0 {
+		t.Errorf("warnings = %q, want none", warns)
+	}
+}
+
+func TestSampleSlide2TwoByTwoCardsAreTwoRowsOfColumns(t *testing.T) {
+	if warns := checkSampleSlide(t, 2); len(warns) != 0 {
+		t.Errorf("warnings = %q, want none", warns)
+	}
+}
+
+func TestSampleSlide7FourLabelsWithTheirTextAreColumnsNotATimeline(t *testing.T) {
+	if warns := checkSampleSlide(t, 7); len(warns) != 0 {
 		t.Errorf("warnings = %q, want none", warns)
 	}
 }
