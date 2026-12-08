@@ -11,58 +11,65 @@ import (
 	"github.com/solarisjon/tuipresent/internal/pptx"
 )
 
+// The fallback layer converts a slide that has no text placeholders (a deck
+// made of free text boxes, as PptxGenJS, Canva or Google write them). With no
+// placeholder to say what is the title, it guesses structure from font size and
+// position (spec 5.3), and where it cannot guess it says so: the slide is
+// refused, written as plain paragraphs in reading order, with one warning.
+
 // Thresholds of the fallback layer. They are relative to the slide width W,
 // the slide height H or the title's font size T, so a deck rescaled or in
 // another aspect ratio is classified the same way. The starting values come
 // from the prototype in the validation report R1 and are fitted to one deck:
 // they are named so that they can be refitted.
 const (
-	// glyphMin: a quotation mark this big (a share of H) opens a pull-quote.
-	glyphMin = 0.10
-	// rowDY: groups are in one row when their tops are within this share of
-	// their font size.
-	rowDY = 0.25
-	// cardMaxArea: a filled rectangle behind text is a card only if it covers at
-	// most this share of the slide (a background panel is not a card).
-	cardMaxArea = 0.35
-	// overlapMin: two text boxes overlap when the part they share covers at
-	// least this share of the smaller one. Boxes are often a little taller than
-	// their text, so the lines of a stack touch by a few points; that is not it.
-	overlapMin = 0.5
-	// markerMax: a bullet marker is a filled shape at most this share of H on a side.
-	markerMax = 0.045
-	// markerGap: a marker is at most this share of W from the line it marks.
-	markerGap = 0.03
-	// maxColumns is the most column groups tuipresent lays out in one row; more
-	// is refused (they would not fit, 15 cells each at 80 columns, and the
-	// reading order is anyone's guess).
-	maxColumns = 4
-	// eyebrowMaxRatio: an eyebrow is at most this share of T.
-	eyebrowMaxRatio = 0.5
-	// eyebrowGap: an eyebrow's top is less than this many T above the title's
-	// top. Top to top, not box to box: a box taller than its text must not matter.
-	eyebrowGap = 1.5
 	// sameSize: font sizes within this share of the larger one are equal.
 	sameSize = 0.05
 	// xTol: two text boxes are in one column when their left edges, or their
 	// centres, are within this share of W.
 	xTol = 0.01
+	// rowDY: boxes and groups are in one row when their tops are within this
+	// share of their font size.
+	rowDY = 0.25
+
+	// glyphMin: a quotation mark this big (a share of H) opens a pull-quote.
+	glyphMin = 0.10
+
+	// eyebrowMaxRatio: an eyebrow is at most this share of T.
+	eyebrowMaxRatio = 0.5
+	// eyebrowGap: an eyebrow's top is less than this many T above the title's
+	// top. Top to top, not box to box: a box taller than its text must not matter.
+	eyebrowGap = 1.5
+	// eyebrowDX: an eyebrow's left edge is within this share of W of the title's.
+	eyebrowDX = 0.10
 	// subMaxRatio: a subtitle is at most this share of T.
 	subMaxRatio = 0.75
 	// subGap: a subtitle's top is at most this many T below the title's top: the
 	// title's line (about 1.2 T) and the spec's 0.6 T. Top to top, like eyebrowGap.
 	subGap = 1.8
-	// eyebrowDX: an eyebrow's left edge is within this share of W of the title's.
-	eyebrowDX = 0.10
+
+	// cardMaxArea: a filled rectangle behind text is a card only if it covers at
+	// most this share of the slide (a background panel is not a card).
+	cardMaxArea = 0.35
+	// maxColumns is the most column groups tuipresent lays out in one row; more
+	// is refused (they would not fit, 15 cells each at 80 columns, and the
+	// reading order is anyone's guess).
+	maxColumns = 4
+
+	// markerMax: a bullet marker is a filled shape at most this share of H on a side.
+	markerMax = 0.045
+	// markerGap: a marker is at most this share of W from the line it marks.
+	markerGap = 0.03
+
 	// centredTop: a slide whose first text starts this far down (a share of H)
 	// is centred. Top-anchored slides start near 0.09 H.
 	centredTop = 0.20
-)
 
-// The fallback layer converts a slide that has no text placeholders (a deck
-// made of free text boxes, as PptxGenJS, Canva or Google write them). With no
-// placeholder to say what is the title, it guesses structure from font size and
-// position (spec 5.3), and where it cannot guess it says so.
+	// overlapMin: two text boxes overlap when the part they share covers at
+	// least this share of the smaller one. Boxes are often a little taller than
+	// their text, so the lines of a stack touch by a few points; that is not it.
+	overlapMin = 0.5
+)
 
 // usesFallback reports whether a slide goes to the fallback layer: it has no
 // text placeholder (the footer, date and slide number ones do not count) and

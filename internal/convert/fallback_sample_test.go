@@ -9,8 +9,11 @@ import (
 	"testing"
 
 	"github.com/solarisjon/tuipresent/internal/convert"
+	"github.com/solarisjon/tuipresent/internal/deck"
 	"github.com/solarisjon/tuipresent/internal/pptx"
 	"github.com/solarisjon/tuipresent/internal/pptx/pptxtest"
+	"github.com/solarisjon/tuipresent/internal/render"
+	"github.com/solarisjon/tuipresent/internal/report"
 )
 
 // The real sample deck (a 1440 x 810 pt slide, no placeholders), slide by slide.
@@ -292,6 +295,25 @@ func TestTheWholeSampleDeckConvertsToTheWholeGolden(t *testing.T) {
 	}
 	if res.Slides != 8 || res.Notes != 8 || len(res.Warnings) != 0 {
 		t.Errorf("Slides = %d, Notes = %d, Warnings = %q, want 8, 8 and none", res.Slides, res.Notes, res.Warnings)
+	}
+}
+
+// The round trip of spec section 8: the converted sample is a deck that loads
+// with the same slides and notes and fits a terminal.
+func TestTheConvertedSampleDeckLoadsAndFits(t *testing.T) {
+	res := convertSample(t, asSampled, false)
+
+	if err := convert.Verify(res.Markdown, res.Slides, res.Notes); err != nil {
+		t.Errorf("Verify: %v", err)
+	}
+	d, err := deck.Parse(res.Markdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []int{80, 100} {
+		if warns := report.LayoutWarnings(render.New(d), width); len(warns) > 0 {
+			t.Errorf("layout warnings at %d columns: %q", width, warns)
+		}
 	}
 }
 

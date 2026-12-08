@@ -232,3 +232,14 @@ func TestATableWithoutRowsWritesNothing(t *testing.T) {
 		t.Errorf("markdown:\n%q\nwant:\n%q", res.Markdown, want)
 	}
 }
+
+func TestAFallbackTitleTooWideForALineIsABoldParagraphWithAWarning(t *testing.T) {
+	wide := strings.Repeat("w", 73)
+	res := slideOf(t, text(50, 20, 900, 60, 40, wide), text(50, 150, 300, 30, 20, "Body"))
+
+	want := "**" + wide + "**\n\nBody\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	oneWarning(t, res.Warnings, "title")
+}
