@@ -10,6 +10,10 @@ const (
 	nsDecl = `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
 		`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
 		`xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`
+	// slideNS adds markup compatibility (mc) and the p14 extension namespace a
+	// slide's AlternateContent refers to.
+	slideNS = nsDecl + ` xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"` +
+		` xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main"`
 	relBase = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
 	ctBase  = "application/vnd.openxmlformats-officedocument."
 	rootGrp = `<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>` +
@@ -106,8 +110,9 @@ func (s *Slide) xml(d *Deck) (string, []rel) {
 	for _, x := range s.shapes {
 		sh.WriteString(x.xml(c))
 	}
+	rels = append(rels, c.rels...)
 	return xmlHdr + fmt.Sprintf(`<p:sld %s><p:cSld><p:spTree>%s%s</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`,
-		nsDecl, rootGrp, sh.String()), rels
+		slideNS, rootGrp, sh.String()), rels
 }
 
 // ---------- master and layouts ----------
@@ -149,7 +154,7 @@ func (d *Deck) masterXML() string {
 		`</p:spTree></p:cSld>`+
 		`<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>`+
 		`<p:sldLayoutIdLst>%s</p:sldLayoutIdLst><p:txStyles><p:titleStyle>%s</p:titleStyle><p:bodyStyle>%s</p:bodyStyle></p:txStyles></p:sldMaster>`,
-		nsDecl, rootGrp, paras([]Paragraph{P("Click to edit Master title style")}), paras([]Paragraph{P("Click to edit Master text styles")}),
+		nsDecl, rootGrp, paras(nil, []Paragraph{P("Click to edit Master title style")}), paras(nil, []Paragraph{P("Click to edit Master text styles")}),
 		ids.String(), d.Master.TitleStyle, d.Master.BodyStyle)
 }
 

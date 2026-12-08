@@ -106,7 +106,7 @@ type Slide struct {
 	deck   *Deck
 	layout *Layout
 	file   int
-	shapes []shape
+	shapes []Shape
 }
 
 // AddSlide appends a slide that uses the layout of the given type. Slides are
@@ -124,10 +124,6 @@ func (d *Deck) AddSlide(layoutType string) *Slide {
 func (s *Slide) File(n int) *Slide {
 	s.file = n
 	return s
-}
-
-type shape interface {
-	xml(c *slideCtx) string
 }
 
 // Bytes returns the .pptx package as zip bytes.

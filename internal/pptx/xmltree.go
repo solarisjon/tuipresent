@@ -18,6 +18,26 @@ type node struct {
 	text         string // character data directly inside the element
 }
 
+// nsMC is the markup compatibility namespace, home of mc:AlternateContent.
+const nsMC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+// alternative returns the children of the branch of an mc:AlternateContent
+// that is read: the first mc:Choice, else the mc:Fallback. (The tree is built
+// from the inside out, so nested wrappers are already resolved.)
+func (n *node) alternative() []*node {
+	for _, k := range n.kids {
+		if k.space == nsMC && k.local == "Choice" {
+			return k.kids
+		}
+	}
+	for _, k := range n.kids {
+		if k.space == nsMC && k.local == "Fallback" {
+			return k.kids
+		}
+	}
+	return nil
+}
+
 // parseXML builds the element tree of an XML part.
 func parseXML(data []byte) (*node, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
@@ -42,7 +62,13 @@ func parseXML(data []byte) (*node, error) {
 			}
 			stack = append(stack, n)
 		case xml.EndElement:
+			n := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
+			if n.space == nsMC && n.local == "AlternateContent" && len(stack) > 0 {
+				// Replace the wrapper by the content a consumer would use.
+				parent := stack[len(stack)-1]
+				parent.kids = append(parent.kids[:len(parent.kids)-1], n.alternative()...)
+			}
 		case xml.CharData:
 			if len(stack) > 0 {
 				stack[len(stack)-1].text += string(t)
@@ -106,4 +132,12 @@ func (n *node) relAttr(local string) string {
 		}
 	}
 	return ""
+}
+
+// content returns the character data of an element; it is empty for nil.
+func (n *node) content() string {
+	if n == nil {
+		return ""
+	}
+	return n.text
 }

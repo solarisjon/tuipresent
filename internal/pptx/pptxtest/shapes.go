@@ -35,9 +35,22 @@ func (p PH) attrs() string {
 	return b.String()
 }
 
-// Run is one piece of text in a paragraph.
+// Run is one piece of text in a paragraph: an a:r, or an a:br when Break is set.
 type Run struct {
-	Text string
+	Text   string
+	Bold   bool // b="1"
+	Italic bool // i="1"
+	Strike bool // strike="sngStrike"
+	// Break makes the run an a:br (a line break inside the paragraph); Text is ignored.
+	Break bool
+	// Field makes the run an a:fld of that type ("slidenum", "datetime1", ...);
+	// Text is the field's cached text.
+	Field string
+	// Link makes the run an external hyperlink to this URL.
+	Link string
+	// LinkSlide makes the run an internal link (ppaction://hlinksldjump) to
+	// the slide stored as ppt/slides/slide<LinkSlide>.xml.
+	LinkSlide int
 }
 
 // Paragraph is an a:p. Build one with P or Runs.
@@ -48,27 +61,61 @@ type Paragraph struct {
 // P returns a paragraph holding one plain run.
 func P(text string) Paragraph { return Paragraph{Runs: []Run{{Text: text}}} }
 
-func (r Run) xml() string {
-	return `<a:r><a:rPr lang="en-US"/><a:t>` + esc(r.Text) + `</a:t></a:r>`
+// Runs returns a paragraph made of the given runs, in order.
+func Runs(runs ...Run) Paragraph { return Paragraph{Runs: runs} }
+
+func (r Run) rPr(c *slideCtx, tag string) string {
+	attrs := ` lang="en-US"`
+	if r.Bold {
+		attrs += ` b="1"`
+	}
+	if r.Italic {
+		attrs += ` i="1"`
+	}
+	if r.Strike {
+		attrs += ` strike="sngStrike"`
+	}
+	link := ""
+	switch {
+	case r.Link != "":
+		link = fmt.Sprintf(`<a:hlinkClick r:id="%s"/>`, c.rel("hyperlink", r.Link, true))
+	case r.LinkSlide != 0:
+		link = fmt.Sprintf(`<a:hlinkClick r:id="%s" action="ppaction://hlinksldjump"/>`,
+			c.rel("slide", fmt.Sprintf("slide%d.xml", r.LinkSlide), false))
+	}
+	if link == "" {
+		return "<a:" + tag + attrs + "/>"
+	}
+	return "<a:" + tag + attrs + ">" + link + "</a:" + tag + ">"
 }
 
-func (p Paragraph) xml() string {
+func (r Run) xml(c *slideCtx) string {
+	if r.Break {
+		return `<a:br>` + r.rPr(c, "rPr") + `</a:br>`
+	}
+	if r.Field != "" {
+		return `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="` + r.Field + `">` + r.rPr(c, "rPr") + `<a:t>` + esc(r.Text) + `</a:t></a:fld>`
+	}
+	return `<a:r>` + r.rPr(c, "rPr") + `<a:t>` + esc(r.Text) + `</a:t></a:r>`
+}
+
+func (p Paragraph) xml(c *slideCtx) string {
 	var b strings.Builder
 	b.WriteString("<a:p>")
 	for _, r := range p.Runs {
-		b.WriteString(r.xml())
+		b.WriteString(r.xml(c))
 	}
 	b.WriteString("</a:p>")
 	return b.String()
 }
 
-func paras(ps []Paragraph) string {
+func paras(c *slideCtx, ps []Paragraph) string {
 	if len(ps) == 0 {
 		return `<a:p><a:endParaRPr lang="en-US"/></a:p>`
 	}
 	var b strings.Builder
 	for _, p := range ps {
-		b.WriteString(p.xml())
+		b.WriteString(p.xml(c))
 	}
 	return b.String()
 }
@@ -82,14 +129,34 @@ func esc(s string) string {
 }
 
 // slideCtx collects what a slide's shapes need from the package while the
-// slide XML is written: relationship ids, and later, media.
+// slide XML is written: shape ids and relationship ids.
 type slideCtx struct {
-	id int // last shape id handed out; 1 is the spTree root group
+	id   int // last shape id handed out; 1 is the spTree root group
+	rels []rel
+}
+
+// rel returns the id of a slide relationship with this type and target,
+// adding it the first time. rId1 is the slide layout.
+func (c *slideCtx) rel(typ, target string, external bool) string {
+	for _, r := range c.rels {
+		if r.typ == typ && r.target == target && r.external == external {
+			return r.id
+		}
+	}
+	id := fmt.Sprintf("rId%d", len(c.rels)+2)
+	c.rels = append(c.rels, rel{id, typ, target, external})
+	return id
 }
 
 func (c *slideCtx) nextID() int {
 	c.id++
 	return c.id
+}
+
+// Shape is something that goes in a slide's shape tree. Build one with
+// Placeholder, AlternateContent or Raw and add it with Slide.Add.
+type Shape interface {
+	xml(c *slideCtx) string
 }
 
 type placeholderShape struct {
@@ -101,15 +168,47 @@ func (s placeholderShape) xml(c *slideCtx) string {
 	id := c.nextID()
 	return fmt.Sprintf(`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Placeholder %d"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>`+
 		`<p:nvPr><p:ph%s/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>`,
-		id, id, s.ph.attrs(), paras(s.paras))
+		id, id, s.ph.attrs(), paras(c, s.paras))
 }
 
-// Placeholder adds a placeholder shape with the given paragraphs. Like a shape
-// PowerPoint writes for a placeholder it has an empty p:spPr: no frame, no font
-// size, everything inherited from the layout and master.
-func (s *Slide) Placeholder(ph PH, ps ...Paragraph) *Slide {
-	s.shapes = append(s.shapes, placeholderShape{ph: ph, paras: ps})
+// Placeholder returns a placeholder shape with the given paragraphs. Like a
+// shape PowerPoint writes for a placeholder it has an empty p:spPr: no frame,
+// no font size, everything inherited from the layout and master.
+func Placeholder(ph PH, ps ...Paragraph) Shape {
+	return placeholderShape{ph: ph, paras: ps}
+}
+
+type alternateContent struct{ choice, fallback Shape }
+
+func (a alternateContent) xml(c *slideCtx) string {
+	var b strings.Builder
+	b.WriteString(`<mc:AlternateContent>`)
+	if a.choice != nil {
+		b.WriteString(`<mc:Choice Requires="p14">` + a.choice.xml(c) + `</mc:Choice>`)
+	}
+	if a.fallback != nil {
+		b.WriteString(`<mc:Fallback>` + a.fallback.xml(c) + `</mc:Fallback>`)
+	}
+	b.WriteString(`</mc:AlternateContent>`)
+	return b.String()
+}
+
+// AlternateContent wraps shapes the way PowerPoint wraps content newer than
+// the base schema: an mc:Choice holding choice (Requires="p14") and an
+// mc:Fallback holding fallback. Either may be nil to omit that branch.
+func AlternateContent(choice, fallback Shape) Shape {
+	return alternateContent{choice: choice, fallback: fallback}
+}
+
+// Add appends shapes to the slide's shape tree, in z-order.
+func (s *Slide) Add(shapes ...Shape) *Slide {
+	s.shapes = append(s.shapes, shapes...)
 	return s
+}
+
+// Placeholder adds a placeholder shape; see the function Placeholder.
+func (s *Slide) Placeholder(ph PH, ps ...Paragraph) *Slide {
+	return s.Add(Placeholder(ph, ps...))
 }
 
 // Title adds a title placeholder holding text.

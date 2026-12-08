@@ -31,6 +31,9 @@ type ShapeKind int
 const (
 	// ShapeTitle is a title placeholder.
 	ShapeTitle ShapeKind = iota
+	// ShapeObject is a generic content placeholder: a p:ph with no type, or
+	// type="obj". It usually holds the bulleted body text of a slide.
+	ShapeObject
 )
 
 // Shape is one object on a slide.
@@ -44,7 +47,19 @@ type Paragraph struct {
 	Runs []Run
 }
 
-// Run is a piece of text inside a paragraph.
+// Run is a piece of text inside a paragraph. A paragraph's runs are in
+// document order, and are not merged: two adjacent bold runs stay two runs.
 type Run struct {
+	// Text is the run's text exactly as stored: leading and trailing spaces
+	// are significant, and XML entities are already decoded. Empty for a Break.
 	Text string
+	// Bold, Italic and Strike are the run's own b, i and strike settings.
+	// Inheritance of character formatting is not resolved.
+	Bold, Italic, Strike bool
+	// Link is the external URL (http, https, mailto, ...) the run links to.
+	// It is empty for a run that is not a link and for an internal link (to
+	// another slide or a PowerPoint action).
+	Link string
+	// Break marks an a:br, a line break inside the paragraph; it has no text.
+	Break bool
 }

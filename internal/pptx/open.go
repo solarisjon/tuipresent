@@ -32,10 +32,7 @@ func Open(filename string) (*Presentation, error) {
 	if err != nil {
 		return nil, err
 	}
-	byID := map[string]relationship{}
-	for _, r := range rels {
-		byID[r.id] = r
-	}
+	byID := newRelMap(rels)
 	for _, id := range root.child("sldIdLst").children("sldId") {
 		r, ok := byID[id.relAttr("id")]
 		if !ok || !r.is("slide") {
@@ -74,23 +71,31 @@ func readSlide(k *pkg, name string) (Slide, error) {
 	if err != nil {
 		return Slide{}, err
 	}
+	rels, err := k.rels(name)
+	if err != nil {
+		return Slide{}, err
+	}
 	var s Slide
 	for _, sp := range root.child("cSld").child("spTree").children("sp") {
-		if ph := sp.child("nvSpPr").child("nvPr").child("ph"); ph.attr("type") == "title" {
-			s.Shapes = append(s.Shapes, Shape{Kind: ShapeTitle, Paragraphs: readParagraphs(sp.child("txBody"))})
+		ph := sp.child("nvSpPr").child("nvPr").child("ph")
+		if kind, ok := placeholderKind(ph); ok {
+			s.Shapes = append(s.Shapes, Shape{Kind: kind, Paragraphs: readParagraphs(sp.child("txBody"), newRelMap(rels))})
 		}
 	}
 	return s, nil
 }
 
-func readParagraphs(txBody *node) []Paragraph {
-	var out []Paragraph
-	for _, p := range txBody.children("p") {
-		var para Paragraph
-		for _, r := range p.children("r") {
-			para.Runs = append(para.Runs, Run{Text: r.child("t").text})
-		}
-		out = append(out, para)
+// placeholderKind maps a p:ph element to a shape kind. It reports false for
+// anything that is not a placeholder or not yet modelled.
+func placeholderKind(ph *node) (ShapeKind, bool) {
+	if ph == nil {
+		return 0, false
 	}
-	return out
+	switch ph.attr("type") {
+	case "title":
+		return ShapeTitle, true
+	case "", "obj":
+		return ShapeObject, true
+	}
+	return 0, false
 }
