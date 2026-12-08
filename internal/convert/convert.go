@@ -88,18 +88,34 @@ func (c *converter) slideChunk(s pptx.Slide, n int) (string, bool) {
 			blocks = append(blocks, c.titleBlock(sh, n)...)
 		}
 	}
-	for _, sh := range s.Shapes {
+	cols := columnGroups(s)
+	resetPending := false
+	body := func(bs ...string) {
+		if len(bs) > 0 && resetPending {
+			blocks = append(blocks, "<!-- reset_layout -->")
+			resetPending = false
+		}
+		blocks = append(blocks, bs...)
+	}
+	for i, sh := range s.Shapes {
 		switch sh.Kind {
 		case pptx.ShapeSubTitle:
 			if len(sh.Paragraphs) == 1 && ansi.StringWidth(paragraphText(sh.Paragraphs[0])) <= maxLineCells {
-				blocks = append(blocks, "<!-- subtitle: "+EscapeTitle(paragraphText(sh.Paragraphs[0]))+" -->")
+				body("<!-- subtitle: " + EscapeTitle(paragraphText(sh.Paragraphs[0])) + " -->")
 				break
 			}
 			for _, para := range sh.Paragraphs {
-				blocks = append(blocks, EscapeBody(paragraphText(para)))
+				body(EscapeBody(paragraphText(para)))
 			}
-		case pptx.ShapeBody, pptx.ShapeObject:
-			blocks = append(blocks, textBlocks(sh.Paragraphs)...)
+		case pptx.ShapeBody, pptx.ShapeObject, pptx.ShapeTextBox:
+			if first, inColumns := cols.at(i); inColumns {
+				if first {
+					body(cols.blocks(s)...)
+					resetPending = true
+				}
+				break
+			}
+			body(textBlocks(sh.Paragraphs)...)
 		}
 	}
 	var notes []string
@@ -161,4 +177,66 @@ func paragraphText(para pptx.Paragraph) string {
 		b.WriteString(r.Text)
 	}
 	return b.String()
+}
+
+// columns are the body placeholders of a slide that become columns: each
+// column holds the shapes at the listed positions in Slide.Shapes.
+type columns [][]int
+
+// columnGroups finds the columns of a two-content or comparison layout: two
+// body placeholders with text become two columns, and the four of a comparison
+// layout (a heading and its content on each side) become two columns of two.
+// Anything else is not laid out in columns.
+func columnGroups(s pptx.Slide) columns {
+	if s.Layout != pptx.LayoutTwoObject && s.Layout != pptx.LayoutComparison {
+		return nil
+	}
+	var at []int
+	for i, sh := range s.Shapes {
+		if (sh.Kind == pptx.ShapeBody || sh.Kind == pptx.ShapeObject) && hasText(sh) {
+			at = append(at, i)
+		}
+	}
+	switch {
+	case len(at) == 2:
+		return columns{{at[0]}, {at[1]}}
+	case len(at) == 4 && s.Layout == pptx.LayoutComparison:
+		return columns{{at[0], at[1]}, {at[2], at[3]}}
+	}
+	return nil
+}
+
+// at reports whether the shape at position i is in a column, and whether it is
+// the first one (where the whole column layout is written).
+func (c columns) at(i int) (first, in bool) {
+	for n, col := range c {
+		for _, j := range col {
+			if j == i {
+				return n == 0 && col[0] == i, true
+			}
+		}
+	}
+	return false, false
+}
+
+// blocks writes the column layout.
+func (c columns) blocks(s pptx.Slide) []string {
+	widths := strings.TrimSuffix(strings.Repeat("1, ", len(c)), ", ")
+	out := []string{"<!-- column_layout: [" + widths + "] -->"}
+	for n, col := range c {
+		out = append(out, fmt.Sprintf("<!-- column: %d -->", n))
+		for _, j := range col {
+			out = append(out, textBlocks(s.Shapes[j].Paragraphs)...)
+		}
+	}
+	return out
+}
+
+func hasText(sh pptx.Shape) bool {
+	for _, para := range sh.Paragraphs {
+		if strings.TrimSpace(paragraphText(para)) != "" {
+			return true
+		}
+	}
+	return false
 }

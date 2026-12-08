@@ -326,3 +326,96 @@ Next
 		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestTwoBodiesInATwoContentLayoutBecomeColumns(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("twoObj").Title("Pros and Cons").
+		Placeholder(pptxtest.PH{Sz: "half", Idx: 1}, pptxtest.P("Left A"), lvl(1, "Left deep")).
+		Placeholder(pptxtest.PH{Sz: "half", Idx: 2}, pptxtest.P("Right A"), pptxtest.P("Right B")).
+		Add(pptxtest.TextBox(pptxtest.Frame{X: 914400, Y: 5000000, W: 4572000, H: 400000}, pptxtest.P("Source: finance")))
+	d.AddSlide("twoObj").Title("Columns last").
+		Placeholder(pptxtest.PH{Sz: "half", Idx: 1}, pptxtest.P("L")).
+		Placeholder(pptxtest.PH{Sz: "half", Idx: 2}, pptxtest.P("R"))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := `Pros and Cons
+===
+
+<!-- column_layout: [1, 1] -->
+
+<!-- column: 0 -->
+
+* Left A
+  * Left deep
+
+<!-- column: 1 -->
+
+* Right A
+* Right B
+
+<!-- reset_layout -->
+
+Source: finance
+
+<!-- end_slide -->
+
+Columns last
+===
+
+<!-- column_layout: [1, 1] -->
+
+<!-- column: 0 -->
+
+* L
+
+<!-- column: 1 -->
+
+* R
+`
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestAComparisonLayoutPutsEachHeadingWithItsContent(t *testing.T) {
+	heading := func(text string) pptxtest.Paragraph {
+		p := pptxtest.P(text)
+		p.PPr = pptxtest.BuNone
+		return p
+	}
+	item := func(text string) pptxtest.Paragraph {
+		p := pptxtest.P(text)
+		p.PPr = pptxtest.BuChar("•")
+		return p
+	}
+	d := pptxtest.New()
+	d.AddSlide("twoTxTwoObj").Title("Old vs new").
+		Placeholder(pptxtest.PH{Type: "body", Idx: 1}, heading("Old")).
+		Placeholder(pptxtest.PH{Sz: "half", Idx: 2}, item("slow")).
+		Placeholder(pptxtest.PH{Type: "body", Idx: 3}, heading("New")).
+		Placeholder(pptxtest.PH{Sz: "half", Idx: 4}, item("fast"))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := `Old vs new
+===
+
+<!-- column_layout: [1, 1] -->
+
+<!-- column: 0 -->
+
+Old
+
+* slow
+
+<!-- column: 1 -->
+
+New
+
+* fast
+`
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
