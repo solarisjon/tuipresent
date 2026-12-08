@@ -21,8 +21,15 @@ type Size struct{ Width, Height float64 }
 
 // Slide is one slide.
 type Slide struct {
+	// Hidden is set for a slide marked hidden (show="0"). Hidden slides are
+	// still in Presentation.Slides; skipping them is the caller's decision.
+	Hidden bool
 	// Shapes are the slide's shapes in z-order (spTree order).
 	Shapes []Shape
+	// Notes are the paragraphs of the slide's speaker notes: the body
+	// placeholder of its notes slide and nothing else (not the slide image,
+	// not the slide number). Nil if the slide has no notes slide.
+	Notes []Paragraph
 }
 
 // ShapeKind says what a Shape is.

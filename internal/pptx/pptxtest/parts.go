@@ -69,20 +69,42 @@ func (d *Deck) parts() map[string][]byte {
 
 	presRels := []rel{{"rId1", "slideMaster", "slideMasters/slideMaster1.xml", false}, {"rId2", "theme", "theme/theme1.xml", false}}
 	var ids strings.Builder
+	hasNotes := false
 	for i, s := range d.slides {
 		rid := fmt.Sprintf("rId%d", 10+i*3) // deliberately not sequential
 		presRels = append(presRels, rel{rid, "slide", fmt.Sprintf("slides/slide%d.xml", s.file), false})
 		fmt.Fprintf(&ids, `<p:sldId id="%d" r:id="%s"/>`, 256+i, rid)
 		body, srels := s.xml(d)
+		if s.hasNotes {
+			nn := fmt.Sprintf("ppt/notesSlides/notesSlide%d.xml", s.notesFile)
+			srels = append(srels, rel{"rId99", "notesSlide", fmt.Sprintf("../notesSlides/notesSlide%d.xml", s.notesFile), false})
+			parts[nn] = []byte(s.notesXML())
+			parts[fmt.Sprintf("ppt/notesSlides/_rels/notesSlide%d.xml.rels", s.notesFile)] = relsXML([]rel{
+				{"rId1", "notesMaster", "../notesMasters/notesMaster1.xml", false},
+				{"rId2", "slide", fmt.Sprintf("../slides/slide%d.xml", s.file), false}})
+			ct = append(ct, [2]string{"/" + nn, ctBase + "presentationml.notesSlide+xml"})
+			hasNotes = true
+		}
 		name := fmt.Sprintf("slide%d.xml", s.file)
 		parts["ppt/slides/"+name] = []byte(body)
 		parts["ppt/slides/_rels/"+name+".rels"] = relsXML(srels)
 		ct = append(ct, [2]string{"/ppt/slides/" + name, ctBase + "presentationml.slide+xml"})
 	}
+	notesMasterIDs := ""
+	if hasNotes {
+		presRels = append(presRels, rel{"rId3", "notesMaster", "notesMasters/notesMaster1.xml", false})
+		notesMasterIDs = `<p:notesMasterIdLst><p:notesMasterId r:id="rId3"/></p:notesMasterIdLst>`
+		parts["ppt/notesMasters/notesMaster1.xml"] = []byte(notesMasterXML)
+		parts["ppt/notesMasters/_rels/notesMaster1.xml.rels"] = relsXML([]rel{{"rId1", "theme", "../theme/theme2.xml", false}})
+		parts["ppt/theme/theme2.xml"] = []byte(themeXML)
+		ct = append(ct,
+			[2]string{"/ppt/notesMasters/notesMaster1.xml", ctBase + "presentationml.notesMaster+xml"},
+			[2]string{"/ppt/theme/theme2.xml", ctBase + "theme+xml"})
+	}
 	parts["ppt/_rels/presentation.xml.rels"] = relsXML(presRels)
 	parts["ppt/presentation.xml"] = []byte(fmt.Sprintf(xmlHdr+`<p:presentation %s><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`+
-		`<p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
-		nsDecl, ids.String(), d.Width, d.Height))
+		`%s<p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
+		nsDecl, notesMasterIDs, ids.String(), d.Width, d.Height))
 
 	var cts strings.Builder
 	cts.WriteString(xmlHdr + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
@@ -111,8 +133,12 @@ func (s *Slide) xml(d *Deck) (string, []rel) {
 		sh.WriteString(x.xml(c))
 	}
 	rels = append(rels, c.rels...)
-	return xmlHdr + fmt.Sprintf(`<p:sld %s><p:cSld><p:spTree>%s%s</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`,
-		slideNS, rootGrp, sh.String()), rels
+	show := ""
+	if s.hidden {
+		show = ` show="0"`
+	}
+	return xmlHdr + fmt.Sprintf(`<p:sld %s%s><p:cSld><p:spTree>%s%s</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`,
+		slideNS, show, rootGrp, sh.String()), rels
 }
 
 // ---------- master and layouts ----------
@@ -222,3 +248,24 @@ const themeXML = xmlHdr + `<a:theme xmlns:a="http://schemas.openxmlformats.org/d
 	`<a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>` +
 	`<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>` +
 	`<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`
+
+func (s *Slide) notesXML() string {
+	c := &slideCtx{id: 1}
+	return xmlHdr + fmt.Sprintf(`<p:notes %s><p:cSld><p:spTree>%s`+
+		`<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>`+
+		`<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/>`+
+		`<p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>`+
+		`<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide Number Placeholder 3"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="5"/></p:nvPr></p:nvSpPr><p:spPr/>`+
+		`<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-US"/><a:t>%d</a:t></a:fld><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>`+
+		`</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`,
+		nsDecl, rootGrp, paras(c, s.notes), s.file)
+}
+
+const notesMasterXML = xmlHdr + `<p:notesMaster ` + nsDecl + `><p:cSld><p:spTree>` + rootGrp +
+	`<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr>` +
+	`<p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm></p:spPr></p:sp>` +
+	`<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr>` +
+	`<p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm></p:spPr>` +
+	`<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Click to edit Master text styles</a:t></a:r></a:p></p:txBody></p:sp>` +
+	`</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
+	`<p:notesStyle><a:lvl1pPr marL="0" algn="l"><a:defRPr sz="1200"/></a:lvl1pPr></p:notesStyle></p:notesMaster>`

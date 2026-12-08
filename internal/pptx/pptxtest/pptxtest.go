@@ -107,6 +107,11 @@ type Slide struct {
 	layout *Layout
 	file   int
 	shapes []Shape
+
+	notes     []Paragraph
+	hasNotes  bool
+	notesFile int
+	hidden    bool
 }
 
 // AddSlide appends a slide that uses the layout of the given type. Slides are
@@ -123,6 +128,33 @@ func (d *Deck) AddSlide(layoutType string) *Slide {
 // shuffles the numbers proves a reader follows sldIdLst and not file names.
 func (s *Slide) File(n int) *Slide {
 	s.file = n
+	return s
+}
+
+// Notes gives the slide a notes slide whose body placeholder holds the given
+// paragraphs. Like PowerPoint's own notes slides it also carries a slide image
+// placeholder and a slide number placeholder (with a slidenum field), which a
+// reader must not mistake for notes text.
+func (s *Slide) Notes(ps ...Paragraph) *Slide {
+	s.hasNotes, s.notes = true, ps
+	if s.notesFile == 0 {
+		s.notesFile = s.file
+	}
+	return s
+}
+
+// NotesFile sets the number in the notes slide's part name (ppt/notesSlides/
+// notesSlide<n>.xml). The default is the slide's own file number; a test that
+// sets something else proves a reader follows relationships and does not guess
+// notesSlide<N> for slide<N>. Call it after Notes.
+func (s *Slide) NotesFile(n int) *Slide {
+	s.notesFile = n
+	return s
+}
+
+// Hide marks the slide hidden (show="0").
+func (s *Slide) Hide() *Slide {
+	s.hidden = true
 	return s
 }
 

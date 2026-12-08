@@ -75,14 +75,44 @@ func readSlide(k *pkg, name string) (Slide, error) {
 	if err != nil {
 		return Slide{}, err
 	}
-	var s Slide
+	s := Slide{Hidden: hides(root.attr("show"))}
 	for _, sp := range root.child("cSld").child("spTree").children("sp") {
 		ph := sp.child("nvSpPr").child("nvPr").child("ph")
 		if kind, ok := placeholderKind(ph); ok {
 			s.Shapes = append(s.Shapes, Shape{Kind: kind, Paragraphs: readParagraphs(sp.child("txBody"), newRelMap(rels))})
 		}
 	}
+	for _, r := range rels {
+		if r.is("notesSlide") && !r.external {
+			if s.Notes, err = readNotes(k, resolve(name, r.target)); err != nil {
+				return Slide{}, err
+			}
+		}
+	}
 	return s, nil
+}
+
+// hides reports whether a p:sld show attribute hides the slide (xsd:boolean).
+func hides(v string) bool { return v == "0" || v == "false" }
+
+// readNotes returns the paragraphs of the body placeholder of a notes slide.
+// The other placeholders (slide image, slide number) are not notes text.
+func readNotes(k *pkg, name string) ([]Paragraph, error) {
+	root, err := k.xml(name)
+	if err != nil {
+		return nil, err
+	}
+	rels, err := k.rels(name)
+	if err != nil {
+		return nil, err
+	}
+	var out []Paragraph
+	for _, sp := range root.child("cSld").child("spTree").children("sp") {
+		if sp.child("nvSpPr").child("nvPr").child("ph").attr("type") == "body" {
+			out = append(out, readParagraphs(sp.child("txBody"), newRelMap(rels))...)
+		}
+	}
+	return out, nil
 }
 
 // placeholderKind maps a p:ph element to a shape kind. It reports false for
