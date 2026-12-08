@@ -107,8 +107,8 @@ func (d *Deck) parts() map[string][]byte {
 	}
 	parts["ppt/_rels/presentation.xml.rels"] = relsXML(presRels)
 	parts["ppt/presentation.xml"] = []byte(fmt.Sprintf(xmlHdr+`<p:presentation %s><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`+
-		`%s<p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
-		nsDecl, notesMasterIDs, ids.String(), d.Width, d.Height))
+		`%s<p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/>%s</p:presentation>`,
+		nsDecl, notesMasterIDs, ids.String(), d.Width, d.Height, d.defaultTextStyleXML()))
 
 	var cts strings.Builder
 	cts.WriteString(xmlHdr + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
@@ -178,63 +178,58 @@ func (d *Deck) masterXML() string {
 	}
 	return xmlHdr + fmt.Sprintf(`<p:sldMaster %s><p:cSld><p:spTree>%s`+
 		`<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title Placeholder 1"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>`+
-		`<p:spPr><a:xfrm><a:off x="838200" y="365125"/><a:ext cx="10515600" cy="1325563"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>`+
+		`<p:spPr><a:xfrm><a:off x="838200" y="365125"/><a:ext cx="10515600" cy="1325563"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle>%s</a:lstStyle>%s</p:txBody></p:sp>`+
 		`<p:sp><p:nvSpPr><p:cNvPr id="3" name="Text Placeholder 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>`+
-		`<p:spPr><a:xfrm><a:off x="838200" y="1825625"/><a:ext cx="10515600" cy="4351338"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>`+
+		`<p:spPr><a:xfrm><a:off x="838200" y="1825625"/><a:ext cx="10515600" cy="4351338"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle>%s</a:lstStyle>%s</p:txBody></p:sp>`+
 		`</p:spTree></p:cSld>`+
 		`<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>`+
 		`<p:sldLayoutIdLst>%s</p:sldLayoutIdLst><p:txStyles><p:titleStyle>%s</p:titleStyle><p:bodyStyle>%s</p:bodyStyle></p:txStyles></p:sldMaster>`,
-		nsDecl, rootGrp, paras(nil, []Paragraph{P("Click to edit Master title style")}), paras(nil, []Paragraph{P("Click to edit Master text styles")}),
+		nsDecl, rootGrp, d.Master.TitleLstStyle, paras(nil, []Paragraph{P("Click to edit Master title style")}),
+		d.Master.BodyLstStyle, paras(nil, []Paragraph{P("Click to edit Master text styles")}),
 		ids.String(), d.Master.TitleStyle, d.Master.BodyStyle)
 }
 
-type layoutPlaceholder struct {
-	ph       PH
-	frame    *Frame
-	lstStyle string
-}
-
 func defaultLayouts() []*Layout {
-	title := func(lst string) layoutPlaceholder { return layoutPlaceholder{ph: PH{Type: "title"}, lstStyle: lst} }
-	content := func(idx int, sz string, f *Frame, lst string) layoutPlaceholder {
-		return layoutPlaceholder{ph: PH{Idx: idx, Sz: sz}, frame: f, lstStyle: lst}
+	title := func(lst string) *LayoutPlaceholder { return &LayoutPlaceholder{PH: PH{Type: "title"}, LstStyle: lst} }
+	content := func(idx int, sz string, f *Frame, lst string) *LayoutPlaceholder {
+		return &LayoutPlaceholder{PH: PH{Idx: idx, Sz: sz}, Frame: f, LstStyle: lst}
 	}
 	return []*Layout{
-		{Type: "title", Name: "Title Slide", placeholders: []layoutPlaceholder{
-			{ph: PH{Type: "ctrTitle"}, frame: &Frame{1524000, 1122363, 9144000, 2387600}, lstStyle: `<a:lvl1pPr algn="ctr"><a:defRPr sz="6000"/></a:lvl1pPr>`},
-			{ph: PH{Type: "subTitle", Idx: 1}, frame: &Frame{1524000, 3602038, 9144000, 1655762},
-				lstStyle: `<a:lvl1pPr marL="0" indent="0" algn="ctr"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`}}},
-		{Type: "obj", Name: "Title and Content", placeholders: []layoutPlaceholder{title(""), content(1, "", nil, "")}},
-		{Type: "secHead", Name: "Section Header", placeholders: []layoutPlaceholder{
-			{ph: PH{Type: "title"}, frame: &Frame{831850, 1709738, 10515600, 2852737}, lstStyle: `<a:lvl1pPr><a:defRPr sz="6000"/></a:lvl1pPr>`},
-			{ph: PH{Type: "body", Sz: "quarter", Idx: 1}, frame: &Frame{831850, 4589463, 10515600, 1500187},
-				lstStyle: `<a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`}}},
-		{Type: "twoObj", Name: "Two Content", placeholders: []layoutPlaceholder{
+		{Type: "title", Name: "Title Slide", Placeholders: []*LayoutPlaceholder{
+			{PH: PH{Type: "ctrTitle"}, Frame: &Frame{1524000, 1122363, 9144000, 2387600}, LstStyle: `<a:lvl1pPr algn="ctr"><a:defRPr sz="6000"/></a:lvl1pPr>`},
+			{PH: PH{Type: "subTitle", Idx: 1}, Frame: &Frame{1524000, 3602038, 9144000, 1655762},
+				LstStyle: `<a:lvl1pPr marL="0" indent="0" algn="ctr"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`}}},
+		{Type: "obj", Name: "Title and Content", Placeholders: []*LayoutPlaceholder{title(""), content(1, "", nil, "")}},
+		{Type: "secHead", Name: "Section Header", Placeholders: []*LayoutPlaceholder{
+			{PH: PH{Type: "title"}, Frame: &Frame{831850, 1709738, 10515600, 2852737}, LstStyle: `<a:lvl1pPr><a:defRPr sz="6000"/></a:lvl1pPr>`},
+			{PH: PH{Type: "body", Sz: "quarter", Idx: 1}, Frame: &Frame{831850, 4589463, 10515600, 1500187},
+				LstStyle: `<a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`}}},
+		{Type: "twoObj", Name: "Two Content", Placeholders: []*LayoutPlaceholder{
 			title(""),
 			content(1, "half", &Frame{838200, 1825625, 5181600, 4351338}, `<a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr>`),
 			content(2, "half", &Frame{6172200, 1825625, 5181600, 4351338}, `<a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr>`)}},
-		{Type: "twoTxTwoObj", Name: "Comparison", placeholders: []layoutPlaceholder{
+		{Type: "twoTxTwoObj", Name: "Comparison", Placeholders: []*LayoutPlaceholder{
 			title(""),
-			{ph: PH{Type: "body", Sz: "quarter", Idx: 1}, frame: &Frame{839788, 1681163, 5157787, 823912}, lstStyle: `<a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`},
+			{PH: PH{Type: "body", Sz: "quarter", Idx: 1}, Frame: &Frame{839788, 1681163, 5157787, 823912}, LstStyle: `<a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`},
 			content(2, "half", &Frame{839788, 2505075, 5157787, 3684588}, ""),
-			{ph: PH{Type: "body", Sz: "quarter", Idx: 3}, frame: &Frame{6172200, 1681163, 5183188, 823912}, lstStyle: `<a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`},
+			{PH: PH{Type: "body", Sz: "quarter", Idx: 3}, Frame: &Frame{6172200, 1681163, 5183188, 823912}, LstStyle: `<a:lvl1pPr marL="0" indent="0"><a:buNone/><a:defRPr sz="2400"/></a:lvl1pPr>`},
 			content(4, "quarter", &Frame{6172200, 2505075, 5183188, 3684588}, "")}},
-		{Type: "titleOnly", Name: "Title Only", placeholders: []layoutPlaceholder{title("")}},
+		{Type: "titleOnly", Name: "Title Only", Placeholders: []*LayoutPlaceholder{title("")}},
 	}
 }
 
 func (l *Layout) xml() string {
 	var sp strings.Builder
-	for i, p := range l.placeholders {
+	for i, p := range l.Placeholders {
 		id := i + 2
 		spPr := `<p:spPr/>`
-		if p.frame != nil {
+		if p.Frame != nil {
 			spPr = fmt.Sprintf(`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`,
-				p.frame.X, p.frame.Y, p.frame.W, p.frame.H)
+				p.Frame.X, p.Frame.Y, p.Frame.W, p.Frame.H)
 		}
 		fmt.Fprintf(&sp, `<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Placeholder %d"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph%s/></p:nvPr></p:nvSpPr>%s`+
 			`<p:txBody><a:bodyPr/><a:lstStyle>%s</a:lstStyle><a:p><a:r><a:rPr lang="en-US"/><a:t>Click to edit Master text styles</a:t></a:r></a:p></p:txBody></p:sp>`,
-			id, id, p.ph.attrs(), spPr, p.lstStyle)
+			id, id, p.PH.attrs(), spPr, p.LstStyle)
 	}
 	return xmlHdr + fmt.Sprintf(`<p:sldLayout %s type="%s" preserve="1"><p:cSld name="%s"><p:spTree>%s%s</p:spTree></p:cSld>`+
 		`<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`, nsDecl, l.Type, esc(l.Name), rootGrp, sp.String())
@@ -273,3 +268,18 @@ const notesMasterXML = xmlHdr + `<p:notesMaster ` + nsDecl + `><p:cSld><p:spTree
 	`<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Click to edit Master text styles</a:t></a:r></a:p></p:txBody></p:sp>` +
 	`</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>` +
 	`<p:notesStyle><a:lvl1pPr marL="0" algn="l"><a:defRPr sz="1200"/></a:lvl1pPr></p:notesStyle></p:notesMaster>`
+
+func (d *Deck) defaultTextStyleXML() string {
+	if d.NoDefaultTextStyle {
+		return ""
+	}
+	inner := d.DefaultTextStyle
+	if inner == "" {
+		var b strings.Builder
+		for i := 1; i <= 9; i++ {
+			fmt.Fprintf(&b, `<a:lvl%dpPr marL="%d" algn="l"><a:defRPr sz="1800"/></a:lvl%dpPr>`, i, (i-1)*457200, i)
+		}
+		inner = b.String()
+	}
+	return `<p:defaultTextStyle>` + inner + `</p:defaultTextStyle>`
+}

@@ -17,6 +17,7 @@ func Open(filename string) (*Presentation, error) {
 	defer k.close()
 
 	pres := &Presentation{}
+	rd := &reader{k: k, parsed: map[string]*node{}}
 	main, err := k.mainPart()
 	if err != nil {
 		return nil, err
@@ -25,6 +26,7 @@ func Open(filename string) (*Presentation, error) {
 	if err != nil {
 		return nil, err
 	}
+	rd.defaults = root.child("defaultTextStyle")
 	if sz := root.child("sldSz"); sz != nil {
 		pres.SlideSize = Size{Width: emu(sz.attr("cx")) / emuPerPoint, Height: emu(sz.attr("cy")) / emuPerPoint}
 	}
@@ -42,7 +44,7 @@ func Open(filename string) (*Presentation, error) {
 		if err != nil {
 			return nil, err
 		}
-		s, err := readSlide(k, slidePart)
+		s, err := rd.readSlide(slidePart)
 		if err != nil {
 			return nil, err
 		}
@@ -70,8 +72,9 @@ func emu(s string) float64 {
 	return v
 }
 
-func readSlide(k *pkg, name string) (Slide, error) {
-	root, err := k.xml(name)
+func (rd *reader) readSlide(name string) (Slide, error) {
+	k := rd.k
+	root, err := rd.xml(name)
 	if err != nil {
 		return Slide{}, err
 	}
@@ -79,11 +82,15 @@ func readSlide(k *pkg, name string) (Slide, error) {
 	if err != nil {
 		return Slide{}, err
 	}
+	inh, err := rd.inheritanceOf(name, rels)
+	if err != nil {
+		return Slide{}, err
+	}
 	s := Slide{Hidden: hides(root.attr("show"))}
 	for _, sp := range root.child("cSld").child("spTree").children("sp") {
-		ph := sp.child("nvSpPr").child("nvPr").child("ph")
-		if kind, ok := placeholderKind(ph); ok {
-			s.Shapes = append(s.Shapes, Shape{Kind: kind, Paragraphs: readParagraphs(sp.child("txBody"), newRelMap(rels))})
+		ph := placeholderOf(sp)
+		if kind, ok := shapeKind(sp, ph); ok {
+			s.Shapes = append(s.Shapes, Shape{Kind: kind, Paragraphs: readParagraphs(sp.child("txBody"), newRelMap(rels), inh.chain(sp, ph))})
 		}
 	}
 	for _, r := range rels {
@@ -92,7 +99,7 @@ func readSlide(k *pkg, name string) (Slide, error) {
 			if err != nil {
 				return Slide{}, err
 			}
-			if s.Notes, err = readNotes(k, notesPart); err != nil {
+			if s.Notes, err = rd.readNotes(notesPart); err != nil {
 				return Slide{}, err
 			}
 		}
@@ -105,33 +112,40 @@ func hides(v string) bool { return v == "0" || v == "false" }
 
 // readNotes returns the paragraphs of the body placeholder of a notes slide.
 // The other placeholders (slide image, slide number) are not notes text.
-func readNotes(k *pkg, name string) ([]Paragraph, error) {
-	root, err := k.xml(name)
+func (rd *reader) readNotes(name string) ([]Paragraph, error) {
+	root, err := rd.xml(name)
 	if err != nil {
 		return nil, err
 	}
-	rels, err := k.rels(name)
+	rels, err := rd.k.rels(name)
 	if err != nil {
 		return nil, err
 	}
 	var out []Paragraph
 	for _, sp := range root.child("cSld").child("spTree").children("sp") {
 		if sp.child("nvSpPr").child("nvPr").child("ph").attr("type") == "body" {
-			out = append(out, readParagraphs(sp.child("txBody"), newRelMap(rels))...)
+			out = append(out, readParagraphs(sp.child("txBody"), newRelMap(rels), nil)...)
 		}
 	}
 	return out, nil
 }
 
-// placeholderKind maps a p:ph element to a shape kind. It reports false for
-// anything that is not a placeholder or not yet modelled.
-func placeholderKind(ph *node) (ShapeKind, bool) {
+// shapeKind decides what a p:sp is. It reports false for shapes that are not
+// modelled: placeholders of other types, and shapes with no placeholder and no
+// text.
+func shapeKind(sp, ph *node) (ShapeKind, bool) {
 	if ph == nil {
-		return 0, false
+		return ShapeTextBox, sp.child("txBody") != nil
 	}
 	switch ph.attr("type") {
 	case "title":
 		return ShapeTitle, true
+	case "ctrTitle":
+		return ShapeCtrTitle, true
+	case "subTitle":
+		return ShapeSubTitle, true
+	case "body":
+		return ShapeBody, true
 	case "", "obj":
 		return ShapeObject, true
 	}

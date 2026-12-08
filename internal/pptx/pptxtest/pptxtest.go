@@ -50,6 +50,13 @@ type Deck struct {
 	// PowerPoint writes by default.
 	Strict bool
 
+	// DefaultTextStyle is the inner XML of the presentation's
+	// p:defaultTextStyle (a:lvl1pPr ... a:lvl9pPr). Empty means PowerPoint's
+	// usual one, 18 pt at every level without bullets; NoDefaultTextStyle
+	// writes none at all.
+	DefaultTextStyle   string
+	NoDefaultTextStyle bool
+
 	// Master holds the text styles of the one slide master. New fills in
 	// PowerPoint's usual defaults (44 pt titles without bullets, bulleted body
 	// text from 28 pt down); a test replaces a field to change what slides
@@ -111,6 +118,12 @@ func New(opts ...Option) *Deck {
 type Master struct {
 	TitleStyle string // p:titleStyle: title and ctrTitle placeholders
 	BodyStyle  string // p:bodyStyle: body, obj and subTitle placeholders
+
+	// TitleLstStyle and BodyLstStyle are the inner XML of a:lstStyle in the
+	// master's own title and body placeholders. PowerPoint leaves them empty;
+	// other generators put sizes and bullets there.
+	TitleLstStyle string
+	BodyLstStyle  string
 }
 
 // Layout is one slide layout: its type attribute and the placeholders on it.
@@ -119,8 +132,20 @@ type Layout struct {
 	// "twoObj", "twoTxTwoObj", "titleOnly", or any other value a test wants.
 	Type string
 	Name string
+	// Placeholders are the layout's shapes. Tests change their LstStyle to
+	// change what slides inherit.
+	Placeholders []*LayoutPlaceholder
+}
 
-	placeholders []layoutPlaceholder
+// LayoutPlaceholder is a placeholder on a layout.
+type LayoutPlaceholder struct {
+	PH PH
+	// Frame is the placeholder's position; nil writes an empty p:spPr.
+	Frame *Frame
+	// LstStyle is the inner XML of the placeholder's a:lstStyle: a:lvl1pPr
+	// ... a:lvl9pPr elements holding bullets (a:buNone, a:buChar) and sizes
+	// (a:defRPr sz="2400").
+	LstStyle string
 }
 
 // Layout returns the layout with the given type, for a test that needs to

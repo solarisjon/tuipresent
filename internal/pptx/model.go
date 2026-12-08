@@ -38,6 +38,16 @@ type ShapeKind int
 const (
 	// ShapeTitle is a title placeholder.
 	ShapeTitle ShapeKind = iota
+	// ShapeCtrTitle is a centered title placeholder (type="ctrTitle"), the
+	// title of a title slide.
+	ShapeCtrTitle
+	// ShapeSubTitle is a subtitle placeholder (type="subTitle").
+	ShapeSubTitle
+	// ShapeBody is a body text placeholder (type="body").
+	ShapeBody
+	// ShapeTextBox is a free text box or any other shape that is not a
+	// placeholder but has a text body.
+	ShapeTextBox
 	// ShapeObject is a generic content placeholder: a p:ph with no type, or
 	// type="obj". It usually holds the bulleted body text of a slide.
 	ShapeObject
@@ -51,7 +61,43 @@ type Shape struct {
 
 // Paragraph is one paragraph of text.
 type Paragraph struct {
+	// Level is the list level, from 0 (the lvl attribute of a:pPr).
+	Level int
+	// Bullet is the paragraph's bullet, resolved through the slide, its
+	// layout and master (see Bullet).
+	Bullet Bullet
+	// Size is the paragraph's font size in points: the largest size of its
+	// text runs, each taken from the run itself or else inherited through the
+	// shape's list style, the layout placeholder, the master and the
+	// presentation's default text style. It is 0 when a size could not be
+	// resolved.
+	Size float64
+	// Runs are the paragraph's runs in document order.
 	Runs []Run
+}
+
+// BulletKind says whether a paragraph has a bullet, and what kind.
+type BulletKind int
+
+const (
+	// BulletNone: no bullet. This is also the result when no bullet is set
+	// anywhere in the inheritance chain.
+	BulletNone BulletKind = iota
+	// BulletChar: a bullet character (buChar). Which character is not kept.
+	BulletChar
+	// BulletAutoNum: an automatic number (buAutoNum). Its style (arabic,
+	// alphabetic, roman) is not kept.
+	BulletAutoNum
+)
+
+// Bullet is a resolved bullet: the first bullet setting found on the
+// paragraph itself, the shape's own list style, the layout placeholder (by
+// idx, else type), the master, then the presentation's default text style.
+type Bullet struct {
+	Kind BulletKind
+	// StartAt is the first number of an auto-numbered list (startAt, default
+	// 1). It is 0 for any other kind.
+	StartAt int
 }
 
 // Run is a piece of text inside a paragraph. A paragraph's runs are in

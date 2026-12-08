@@ -41,6 +41,9 @@ type Run struct {
 	Bold   bool // b="1"
 	Italic bool // i="1"
 	Strike bool // strike="sngStrike"
+	// Size is the font size in hundredths of a point (sz="1800" is 18 pt); 0
+	// writes no sz, so the size is inherited.
+	Size int
 	// Break makes the run an a:br (a line break inside the paragraph); Text is ignored.
 	Break bool
 	// Field makes the run an a:fld of that type ("slidenum", "datetime1", ...);
@@ -74,6 +77,9 @@ func (r Run) rPr(c *slideCtx, tag string) string {
 	}
 	if r.Strike {
 		attrs += ` strike="sngStrike"`
+	}
+	if r.Size != 0 {
+		attrs += fmt.Sprintf(` sz="%d"`, r.Size)
 	}
 	link := ""
 	switch {
@@ -160,15 +166,16 @@ type Shape interface {
 }
 
 type placeholderShape struct {
-	ph    PH
-	paras []Paragraph
+	ph       PH
+	lstStyle string
+	paras    []Paragraph
 }
 
 func (s placeholderShape) xml(c *slideCtx) string {
 	id := c.nextID()
 	return fmt.Sprintf(`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Placeholder %d"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>`+
-		`<p:nvPr><p:ph%s/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>%s</p:txBody></p:sp>`,
-		id, id, s.ph.attrs(), paras(c, s.paras))
+		`<p:nvPr><p:ph%s/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle>%s</a:lstStyle>%s</p:txBody></p:sp>`,
+		id, id, s.ph.attrs(), s.lstStyle, paras(c, s.paras))
 }
 
 // Placeholder returns a placeholder shape with the given paragraphs. Like a
@@ -176,6 +183,29 @@ func (s placeholderShape) xml(c *slideCtx) string {
 // no font size, everything inherited from the layout and master.
 func Placeholder(ph PH, ps ...Paragraph) Shape {
 	return placeholderShape{ph: ph, paras: ps}
+}
+
+type textBox struct {
+	frame Frame
+	paras []Paragraph
+}
+
+func (b textBox) xml(c *slideCtx) string {
+	id := c.nextID()
+	return fmt.Sprintf(`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="TextBox %d"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`+
+		`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`+
+		`<p:txBody><a:bodyPr wrap="square" rtlCol="0"/><a:lstStyle/>%s</p:txBody></p:sp>`,
+		id, id, b.frame.X, b.frame.Y, b.frame.W, b.frame.H, paras(c, b.paras))
+}
+
+// TextBox returns a free text box (not a placeholder) at the given frame.
+func TextBox(frame Frame, ps ...Paragraph) Shape { return textBox{frame: frame, paras: ps} }
+
+// PlaceholderWithStyle is Placeholder with an a:lstStyle of its own: lstStyle
+// is the inner XML (a:lvl1pPr ... a:lvl9pPr), the shape's own list style that
+// overrides the layout and master.
+func PlaceholderWithStyle(ph PH, lstStyle string, ps ...Paragraph) Shape {
+	return placeholderShape{ph: ph, lstStyle: lstStyle, paras: ps}
 }
 
 type alternateContent struct{ choice, fallback Shape }
