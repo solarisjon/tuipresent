@@ -94,6 +94,14 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
+	// A deck that does not parse into the slides and notes that were
+	// converted is the converter's bug, not the user's. It is still written,
+	// so the work is not lost, and the exit status says it is suspect.
+	status := 0
+	if err := convert.Verify(markdown, res.Slides, res.Notes); err != nil {
+		fmt.Fprintf(stderr, "internal error: %v\nthe deck does not read back as converted; please report this as a bug, with the .pptx if you can share it: https://github.com/solarisjon/tuipresent/issues\n", err)
+		status = 1
+	}
 	verb := "would write"
 	if !o.dryRun {
 		verb = "wrote"
@@ -103,7 +111,7 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintf(stdout, "%s %s: %s\n", verb, out, importSummary(res, filepath.Join(filepath.Dir(out), assetsDir)))
-	return 0
+	return status
 }
 
 // importTheme resolves -theme the way the presenter does (deckFlags): a
