@@ -9,8 +9,9 @@
 // The builder writes what PowerPoint writes: a presentation part with a
 // sldIdLst, one slide master with text styles, a set of slide layouts, slides
 // with their relationships and, on request, notes slides. Every part is plain
-// OOXML text, and Slide.Raw lets a test add anything the typed helpers do not
-// cover. Misuse (an unknown layout type, say) panics: this is test code.
+// OOXML text, and Raw (with Slide.Add) lets a test add any shape XML the typed
+// helpers do not cover; RawEntry and RawEntryHeader do the same for whole zip
+// entries. Misuse (an unknown layout type, say) panics: this is test code.
 //
 // Units are EMU (English Metric Units: 914400 per inch, 12700 per point) for
 // positions and sizes, and hundredths of a point for font sizes (sz="1800" is
@@ -65,7 +66,24 @@ type Deck struct {
 
 	layouts []*Layout
 	slides  []*Slide
+	media   []*Media
 	raw     []rawEntry
+}
+
+// Media is a file in ppt/media, such as an image. Create one with Deck.Media
+// and refer to it from any number of pictures.
+type Media struct {
+	name string
+	data []byte
+}
+
+// Media adds a part ppt/media/<name> holding data. The name's extension is
+// only a name: a picture's format is whatever the bytes are, as in real files
+// where a .jpg may hold PNG data.
+func (d *Deck) Media(name string, data []byte) *Media {
+	m := &Media{name: name, data: data}
+	d.media = append(d.media, m)
+	return m
 }
 
 type rawEntry struct {
@@ -291,11 +309,17 @@ func strictify(data []byte) []byte {
 	return []byte(r.Replace(string(data)))
 }
 
+// WriteFile writes the package to path. It is how a maintainer generates a
+// fixture to commit; tests use Write.
+func (d *Deck) WriteFile(path string) error {
+	return os.WriteFile(path, d.Bytes(), 0o644)
+}
+
 // Write writes the package to deck.pptx in t.TempDir() and returns its path.
 func (d *Deck) Write(t testing.TB) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "deck.pptx")
-	if err := os.WriteFile(path, d.Bytes(), 0o644); err != nil {
+	if err := d.WriteFile(path); err != nil {
 		t.Fatal(err)
 	}
 	return path

@@ -55,7 +55,7 @@ func parseXML(data []byte) (*node, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("malformed XML: %w", err)
+			return nil, fmt.Errorf("%w: not well-formed XML: %v", ErrBadPackage, err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -85,7 +85,7 @@ func parseXML(data []byte) (*node, error) {
 		}
 	}
 	if root == nil {
-		return nil, fmt.Errorf("malformed XML: no root element")
+		return nil, fmt.Errorf("%w: not well-formed XML: no root element", ErrBadPackage)
 	}
 	if strings.HasPrefix(root.space, nsStrictPrefix) {
 		return nil, ErrStrict

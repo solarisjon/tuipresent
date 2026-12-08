@@ -19,4 +19,7 @@ var (
 	// the memory a part can cost once parsed: 32 MiB of "<a/>" is the size
 	// limit's worst case, millions of tree nodes.
 	MaxXMLElements = 2000000
+	// MaxGroupDepth is the deepest nesting of groups (p:grpSp inside p:grpSp)
+	// a slide may have. Reading groups recurses once per level.
+	MaxGroupDepth = 64
 )

@@ -58,7 +58,35 @@ type Run struct {
 
 // Paragraph is an a:p. Build one with P or Runs.
 type Paragraph struct {
+	// Level is the lvl attribute of a:pPr (0 to 8); 0 writes none. It is
+	// written as given, so a test can write an invalid one.
+	Level int
+	// PPr is the inner XML of a:pPr: the paragraph's own bullet and so on,
+	// such as BuNone or BuAutoNum("arabicPeriod", 5).
+	PPr  string
 	Runs []Run
+}
+
+// Bullet settings for Paragraph.PPr.
+const (
+	// BuNone is <a:buNone/>: no bullet.
+	BuNone = `<a:buNone/>`
+)
+
+// BuChar is a bullet character, <a:buChar char="..."/>.
+func BuChar(char string) string {
+	return `<a:buFont typeface="Arial"/><a:buChar char="` + esc(char) + `"/>`
+}
+
+// BuAutoNum is an automatic number, <a:buAutoNum type="..." startAt="..."/>:
+// typ is "arabicPeriod", "alphaLcParenR", "romanUcPeriod" and so on. A
+// startAt of 0 omits the attribute.
+func BuAutoNum(typ string, startAt int) string {
+	start := ""
+	if startAt != 0 {
+		start = fmt.Sprintf(` startAt="%d"`, startAt)
+	}
+	return `<a:buFont typeface="+mj-lt"/><a:buAutoNum type="` + typ + `"` + start + `/>`
 }
 
 // P returns a paragraph holding one plain run.
@@ -108,6 +136,13 @@ func (r Run) xml(c *slideCtx) string {
 func (p Paragraph) xml(c *slideCtx) string {
 	var b strings.Builder
 	b.WriteString("<a:p>")
+	if p.Level != 0 || p.PPr != "" {
+		lvl := ""
+		if p.Level != 0 {
+			lvl = fmt.Sprintf(` lvl="%d"`, p.Level)
+		}
+		b.WriteString("<a:pPr" + lvl + ">" + p.PPr + "</a:pPr>")
+	}
 	for _, r := range p.Runs {
 		b.WriteString(r.xml(c))
 	}
@@ -207,6 +242,191 @@ func TextBox(frame Frame, ps ...Paragraph) Shape { return textBox{frame: frame, 
 func PlaceholderWithStyle(ph PH, lstStyle string, ps ...Paragraph) Shape {
 	return placeholderShape{ph: ph, lstStyle: lstStyle, paras: ps}
 }
+
+type picture struct {
+	ph       *PH
+	frame    *Frame
+	alt      string
+	media    *Media
+	svgMedia *Media
+}
+
+func (p picture) xml(c *slideCtx) string {
+	id := c.nextID()
+	descr := ""
+	if p.alt != "" {
+		descr = ` descr="` + esc(p.alt) + `"`
+	}
+	nvPr, lock := `<p:nvPr/>`, `<a:picLocks noChangeAspect="1"/>`
+	if p.ph != nil {
+		nvPr, lock = `<p:nvPr><p:ph`+p.ph.attrs()+`/></p:nvPr>`, `<a:picLocks noGrp="1" noChangeAspect="1"/>`
+	}
+	spPr := `<p:spPr/>`
+	if p.frame != nil {
+		spPr = fmt.Sprintf(`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>`,
+			p.frame.X, p.frame.Y, p.frame.W, p.frame.H)
+	}
+	blip := `<a:blip r:embed="rId404"/>` // no such relationship
+	if p.media != nil {
+		blip = fmt.Sprintf(`<a:blip r:embed="%s"/>`, c.rel("image", "../media/"+p.media.name, false))
+	}
+	if p.svgMedia != nil {
+		blip = fmt.Sprintf(`<a:blip r:embed="%s"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">`+
+			`<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="%s"/></a:ext></a:extLst></a:blip>`,
+			c.rel("image", "../media/"+p.media.name, false), c.rel("image", "../media/"+p.svgMedia.name, false))
+	}
+	return fmt.Sprintf(`<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d"%s/><p:cNvPicPr>%s</p:cNvPicPr>%s</p:nvPicPr>`+
+		`<p:blipFill>%s<a:stretch><a:fillRect/></a:stretch></p:blipFill>%s</p:pic>`,
+		id, id, descr, lock, nvPr, blip, spPr)
+}
+
+// Picture returns a p:pic at the given frame showing m, with alt text alt
+// (the descr attribute; empty writes none).
+func Picture(frame Frame, alt string, m *Media) Shape {
+	return picture{frame: &frame, alt: alt, media: m}
+}
+
+// PicturePlaceholder returns a p:pic that is itself a placeholder (a picture
+// dropped into a content placeholder). Like a placeholder it has an empty p:spPr.
+func PicturePlaceholder(ph PH, alt string, m *Media) Shape {
+	return picture{ph: &ph, alt: alt, media: m}
+}
+
+// PictureMissingImage returns a p:pic whose a:blip embeds a relationship id
+// the slide does not have, as in a damaged file.
+func PictureMissingImage(frame Frame, alt string) Shape {
+	return picture{frame: &frame, alt: alt}
+}
+
+// PictureWithSVG returns a picture the way PowerPoint 2016 writes an inserted
+// SVG: a:blip embeds the PNG fallback png, and an asvg:svgBlip extension
+// inside it embeds the SVG itself.
+func PictureWithSVG(frame Frame, alt string, png, svg *Media) Shape {
+	return picture{frame: &frame, alt: alt, media: png, svgMedia: svg}
+}
+
+// Cell is one table cell.
+type Cell struct {
+	Paragraphs []Paragraph
+	// GridSpan and RowSpan (gridSpan, rowSpan) mark the cell that starts a
+	// merged area; zero omits the attribute.
+	GridSpan, RowSpan int
+	// HMerge and VMerge (hMerge, vMerge) mark a cell that was merged into the
+	// one to its left or above it. PowerPoint leaves those empty; a test may
+	// give them text to check that a reader ignores it.
+	HMerge, VMerge bool
+}
+
+// Row returns one table row of plain single-paragraph cells.
+func Row(texts ...string) []Cell {
+	cells := make([]Cell, len(texts))
+	for i, t := range texts {
+		cells[i] = Cell{Paragraphs: []Paragraph{P(t)}}
+	}
+	return cells
+}
+
+type table struct {
+	frame Frame
+	rows  [][]Cell
+}
+
+func (t table) xml(c *slideCtx) string {
+	id := c.nextID()
+	cols := 0
+	for _, r := range t.rows {
+		cols = max(cols, len(r))
+	}
+	var grid, trs strings.Builder
+	for i := 0; i < cols; i++ {
+		fmt.Fprintf(&grid, `<a:gridCol w="%d"/>`, t.frame.W/int64(max(cols, 1)))
+	}
+	for _, r := range t.rows {
+		trs.WriteString(`<a:tr h="370840">`)
+		for _, cell := range r {
+			attrs := ""
+			if cell.GridSpan != 0 {
+				attrs += fmt.Sprintf(` gridSpan="%d"`, cell.GridSpan)
+			}
+			if cell.RowSpan != 0 {
+				attrs += fmt.Sprintf(` rowSpan="%d"`, cell.RowSpan)
+			}
+			if cell.HMerge {
+				attrs += ` hMerge="1"`
+			}
+			if cell.VMerge {
+				attrs += ` vMerge="1"`
+			}
+			fmt.Fprintf(&trs, `<a:tc%s><a:txBody><a:bodyPr/><a:lstStyle/>%s</a:txBody><a:tcPr/></a:tc>`, attrs, paras(c, cell.Paragraphs))
+		}
+		trs.WriteString(`</a:tr>`)
+	}
+	return fmt.Sprintf(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="%d" name="Table %d"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>`+
+		`<p:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">`+
+		`<a:tbl><a:tblPr firstRow="1" bandRow="1"/><a:tblGrid>%s</a:tblGrid>%s</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`,
+		id, id, t.frame.X, t.frame.Y, t.frame.W, t.frame.H, grid.String(), trs.String())
+}
+
+// Table returns a table in a graphic frame at the given frame. Rows may be
+// built with Row or from Cells directly.
+func Table(frame Frame, rows ...[]Cell) Shape { return table{frame: frame, rows: rows} }
+
+type graphicFrame struct {
+	frame Frame
+	uri   string
+}
+
+func (g graphicFrame) xml(c *slideCtx) string {
+	id := c.nextID()
+	return fmt.Sprintf(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="%d" name="Content %d"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>`+
+		`<p:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></p:xfrm><a:graphic><a:graphicData uri="%s"/></a:graphic></p:graphicFrame>`,
+		id, id, g.frame.X, g.frame.Y, g.frame.W, g.frame.H, esc(g.uri))
+}
+
+// Graphic data URIs of the graphic frames a deck can hold besides tables.
+const (
+	ChartURI   = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+	DiagramURI = "http://schemas.openxmlformats.org/drawingml/2006/diagram" // SmartArt
+	OLEURI     = "http://schemas.openxmlformats.org/presentationml/2006/ole"
+)
+
+// GraphicFrame returns a graphic frame whose a:graphicData has the given uri
+// (ChartURI, DiagramURI, OLEURI, or anything) and no content.
+func GraphicFrame(frame Frame, uri string) Shape { return graphicFrame{frame: frame, uri: uri} }
+
+type group struct {
+	frame, childSpace Frame
+	children          []Shape
+}
+
+func (g group) xml(c *slideCtx) string {
+	id := c.nextID()
+	var kids strings.Builder
+	for _, k := range g.children {
+		kids.WriteString(k.xml(c))
+	}
+	return fmt.Sprintf(`<p:grpSp><p:nvGrpSpPr><p:cNvPr id="%d" name="Group %d"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>`+
+		`<a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/><a:chOff x="%d" y="%d"/><a:chExt cx="%d" cy="%d"/></a:xfrm></p:grpSpPr>%s</p:grpSp>`,
+		id, id, g.frame.X, g.frame.Y, g.frame.W, g.frame.H,
+		g.childSpace.X, g.childSpace.Y, g.childSpace.W, g.childSpace.H, kids.String())
+}
+
+// Group returns a p:grpSp. frame is where the group sits on its parent
+// (a:off and a:ext) and childSpace is the coordinate space its children are
+// written in (a:chOff and a:chExt). A child at childSpace's origin lands at
+// frame's origin, and childSpace's size is stretched to frame's size.
+func Group(frame, childSpace Frame, children ...Shape) Shape {
+	return group{frame: frame, childSpace: childSpace, children: children}
+}
+
+type rawShape string
+
+func (r rawShape) xml(*slideCtx) string { return string(r) }
+
+// Raw returns a shape that is exactly this XML, which must be a complete
+// element valid in a p:spTree (p:sp, p:cxnSp, ...). The p: a: r: mc: and p14:
+// prefixes are declared on the slide.
+func Raw(xml string) Shape { return rawShape(xml) }
 
 type alternateContent struct{ choice, fallback Shape }
 

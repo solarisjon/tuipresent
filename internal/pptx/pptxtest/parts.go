@@ -67,6 +67,9 @@ func (d *Deck) parts() map[string][]byte {
 	masterRels = append(masterRels, rel{fmt.Sprintf("rId%d", len(d.layouts)+1), "theme", "../theme/theme1.xml", false})
 	parts["ppt/slideMasters/_rels/slideMaster1.xml.rels"] = relsXML(masterRels)
 
+	for _, m := range d.media {
+		parts["ppt/media/"+m.name] = m.data
+	}
 	presRels := []rel{{"rId1", "slideMaster", "slideMasters/slideMaster1.xml", false}, {"rId2", "theme", "theme/theme1.xml", false}}
 	var ids strings.Builder
 	hasNotes := false

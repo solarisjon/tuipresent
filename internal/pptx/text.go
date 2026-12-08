@@ -22,6 +22,7 @@ func readParagraphs(txBody *node, rels relMap, chain styleChain) []Paragraph {
 		var para Paragraph
 		pPr := p.child("pPr")
 		para.Level, _ = strconv.Atoi(pPr.attr("lvl"))
+		para.Level = min(max(para.Level, 0), 8) // a:lvl1pPr ... a:lvl9pPr are all there is
 		levelProps := chain.levelProps(para.Level)
 		para.Bullet = resolveBullet(pPr, levelProps)
 		inherited := inheritedSize(levelProps)

@@ -568,3 +568,481 @@ func TestTheShapesOwnListStyleBeatsTheLayoutAndMaster(t *testing.T) {
 		t.Errorf("list = %+v, want %+v", got, want)
 	}
 }
+
+// Fixture B slide 1 ends with the date, footer and slide number placeholders
+// PowerPoint adds when "Header & Footer" is switched on:
+//
+//	<p:ph type="dt" sz="half" idx="10"/>, <p:ph type="ftr" sz="quarter" idx="11"/>,
+//	<p:ph type="sldNum" sz="quarter" idx="12"/>
+func TestFixtureBFlagsFooterDateAndSlideNumberPlaceholders(t *testing.T) {
+	p, err := pptx.Open("testdata/fixture-b-bullets.pptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []pptx.ShapeKind
+	var phs []pptx.Placeholder
+	for _, sh := range p.Slides[0].Shapes {
+		kinds = append(kinds, sh.Kind)
+		if sh.Placeholder == nil {
+			t.Fatalf("shape %+v is not marked as a placeholder", sh)
+		}
+		phs = append(phs, *sh.Placeholder)
+	}
+
+	wantKinds := []pptx.ShapeKind{pptx.ShapeTitle, pptx.ShapeObject, pptx.ShapeDate, pptx.ShapeFooter, pptx.ShapeSlideNumber}
+	if !reflect.DeepEqual(kinds, wantKinds) {
+		t.Errorf("kinds = %v, want %v", kinds, wantKinds)
+	}
+	wantPhs := []pptx.Placeholder{{Type: "title"}, {Idx: 1}, {Type: "dt", Idx: 10}, {Type: "ftr", Idx: 11}, {Type: "sldNum", Idx: 12}}
+	if !reflect.DeepEqual(phs, wantPhs) {
+		t.Errorf("placeholders = %+v, want %+v", phs, wantPhs)
+	}
+}
+
+func approx(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+
+func TestFramesAreSlideRelativeWhateverTheSlideSize(t *testing.T) {
+	// The same text box, <a:off x="914400" y="457200"/><a:ext cx="2743200" cy="228600"/>,
+	// on a 16:9 slide (12192000 x 6858000 EMU) and a 4:3 slide (9144000 x 6858000).
+	box := pptxtest.Frame{X: 914400, Y: 457200, W: 2743200, H: 228600}
+	for _, c := range []struct {
+		name string
+		opts []pptxtest.Option
+		want pptx.Frame
+		size pptx.Size
+	}{
+		{"16:9", nil, pptx.Frame{X: 0.075, Y: 1.0 / 15, Width: 0.225, Height: 1.0 / 30}, pptx.Size{Width: 960, Height: 540}},
+		{"4:3", []pptxtest.Option{pptxtest.WithSlideSize(pptxtest.Width4x3, pptxtest.Height4x3)},
+			pptx.Frame{X: 0.1, Y: 1.0 / 15, Width: 0.3, Height: 1.0 / 30}, pptx.Size{Width: 720, Height: 540}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := pptxtest.New(c.opts...)
+			d.AddSlide("titleOnly").Add(pptxtest.TextBox(box, pptxtest.P("x")))
+			p, err := pptx.Open(d.Write(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sh := p.Slides[0].Shapes[0]
+			if !sh.HasFrame || !approx(sh.Frame.X, c.want.X) || !approx(sh.Frame.Y, c.want.Y) ||
+				!approx(sh.Frame.Width, c.want.Width) || !approx(sh.Frame.Height, c.want.Height) {
+				t.Errorf("frame = %+v (has %v), want %+v", sh.Frame, sh.HasFrame, c.want)
+			}
+			if p.SlideSize != c.size {
+				t.Errorf("SlideSize = %+v, want %+v", p.SlideSize, c.size)
+			}
+		})
+	}
+}
+
+func TestOffSlideFramesKeepTheirNegativeAndOversizeValuesAndPlaceholdersWithoutOneHaveNone(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").
+		Title("inherits its frame").
+		// 7 inches left of the slide and 1.5 slide heights down.
+		Add(pptxtest.TextBox(pptxtest.Frame{X: -6400800, Y: 10287000, W: 1219200, H: 685800}, pptxtest.P("off")))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	title, off := p.Slides[0].Shapes[0], p.Slides[0].Shapes[1]
+	if title.HasFrame || title.Frame != (pptx.Frame{}) {
+		t.Errorf("title frame = %+v (has %v), want none", title.Frame, title.HasFrame)
+	}
+	// -6400800 / 12192000 = -0.525, 10287000 / 6858000 = 1.5, 1219200 / 12192000 = 0.1, 685800 / 6858000 = 0.1
+	if !off.HasFrame || !approx(off.Frame.X, -0.525) || !approx(off.Frame.Y, 1.5) || !approx(off.Frame.Width, 0.1) || !approx(off.Frame.Height, 0.1) {
+		t.Errorf("off-slide frame = %+v (has %v), want {-0.525 1.5 0.1 0.1}", off.Frame, off.HasFrame)
+	}
+}
+
+// cellTexts returns the paragraph texts of every cell of a table.
+func cellTexts(tb *pptx.Table) [][][]string {
+	var rows [][][]string
+	for _, row := range tb.Rows {
+		var cells [][]string
+		for _, c := range row {
+			var paras []string
+			for _, p := range c.Paragraphs {
+				var text string
+				for _, r := range p.Runs {
+					text += r.Text
+				}
+				paras = append(paras, text)
+			}
+			cells = append(cells, paras)
+		}
+		rows = append(rows, cells)
+	}
+	return rows
+}
+
+// Fixture C slide 1: a title, a 3x3 table, then a text box. The cell in the
+// last row, second column holds two paragraphs, and the one after it is empty
+// (a single paragraph with no runs).
+func TestFixtureCTable(t *testing.T) {
+	p, err := pptx.Open("testdata/fixture-c-mixed.pptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := p.Slides[0]
+	var kinds []pptx.ShapeKind
+	for _, sh := range s.Shapes {
+		kinds = append(kinds, sh.Kind)
+	}
+	if want := []pptx.ShapeKind{pptx.ShapeTitle, pptx.ShapeTable, pptx.ShapeTextBox}; !reflect.DeepEqual(kinds, want) {
+		t.Fatalf("kinds = %v, want %v", kinds, want)
+	}
+
+	tb := s.Shapes[1]
+	want := [][][]string{
+		{{"Region"}, {"Q2"}, {"Q3"}},
+		{{"EMEA"}, {"10"}, {"12"}},
+		{{"APAC | ANZ"}, {"multi", "line"}, {""}},
+	}
+	if got := cellTexts(tb.Table); !reflect.DeepEqual(got, want) {
+		t.Errorf("cells = %q\nwant    %q", got, want)
+	}
+	// <p:xfrm><a:off x="838200" y="1825625"/><a:ext cx="6000000" cy="1112520"/>
+	if f := tb.Frame; !tb.HasFrame || !approx(f.X, 838200.0/12192000) || !approx(f.Y, 1825625.0/6858000) ||
+		!approx(f.Width, 6000000.0/12192000) || !approx(f.Height, 1112520.0/6858000) {
+		t.Errorf("table frame = %+v (has %v)", f, tb.HasFrame)
+	}
+}
+
+func TestMergedTableCellsArePresentButEmpty(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Add(pptxtest.Table(pptxtest.Frame{X: 914400, Y: 914400, W: 4572000, H: 1828800},
+		// A header spanning two columns: the second cell is merged into the first.
+		[]pptxtest.Cell{
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("Header")}, GridSpan: 2},
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("ghost 1")}, HMerge: true},
+		},
+		pptxtest.Row("a", "b"),
+		// A cell spanning two rows: the one below it is merged into it.
+		[]pptxtest.Cell{
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("x")}, RowSpan: 2},
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("y")}},
+		},
+		[]pptxtest.Cell{
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("ghost 2")}, VMerge: true},
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("z")}},
+		},
+	))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := [][][]string{
+		{{"Header"}, nil},
+		{{"a"}, {"b"}},
+		{{"x"}, {"y"}},
+		{nil, {"z"}},
+	}
+	if got := cellTexts(p.Slides[0].Shapes[0].Table); !reflect.DeepEqual(got, want) {
+		t.Errorf("cells = %q\nwant    %q", got, want)
+	}
+}
+
+func TestGraphicFramesThatAreNotTablesAreSkippedWithAReason(t *testing.T) {
+	f := pptxtest.Frame{X: 914400, Y: 914400, W: 6096000, H: 3429000} // half the slide each way
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").
+		Title("Mixed").
+		Add(pptxtest.GraphicFrame(f, pptxtest.ChartURI),
+			pptxtest.TextBox(f, pptxtest.P("between")),
+			pptxtest.GraphicFrame(f, pptxtest.DiagramURI),
+			pptxtest.GraphicFrame(f, pptxtest.OLEURI),
+			pptxtest.GraphicFrame(f, "http://example.com/some/other/graphic"))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for _, sh := range p.Slides[0].Shapes {
+		if sh.Kind == pptx.ShapeSkipped {
+			got = append(got, sh.SkipReason)
+			if !sh.HasFrame || !approx(sh.Frame.Width, 0.5) || !approx(sh.Frame.Height, 0.5) {
+				t.Errorf("%s frame = %+v, want half the slide each way", sh.SkipReason, sh.Frame)
+			}
+		}
+	}
+	if want := []string{"chart", "SmartArt", "OLE object", "graphic frame"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("skipped = %q, want %q", got, want)
+	}
+	if n := len(p.Slides[0].Shapes); n != 6 {
+		t.Fatalf("slide has %d shapes, want 6 (title, 4 skipped, text box) in z-order", n)
+	}
+	if k := p.Slides[0].Shapes[2].Kind; k != pptx.ShapeTextBox {
+		t.Errorf("third shape is %v, want the text box between the chart and the SmartArt", k)
+	}
+}
+
+// emuFrame converts a shape's frame back to EMU on the 16:9 slide, to compare
+// with numbers worked out by hand from the group transforms in the XML.
+func emuFrame(sh pptx.Shape) [4]float64 {
+	return [4]float64{sh.Frame.X * 12192000, sh.Frame.Y * 6858000, sh.Frame.Width * 12192000, sh.Frame.Height * 6858000}
+}
+
+func sameEMU(a, b [4]float64) bool {
+	for i := range a {
+		if a[i]-b[i] > 0.5 || b[i]-a[i] > 0.5 {
+			return false
+		}
+	}
+	return true
+}
+
+func textOfShape(sh pptx.Shape) string {
+	var text string
+	for _, p := range sh.Paragraphs {
+		for _, r := range p.Runs {
+			text += r.Text
+		}
+	}
+	return text
+}
+
+func TestGroupsAreFlattenedInPlaceWithChildFramesInSlideCoordinates(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Add(
+		pptxtest.TextBox(pptxtest.Frame{X: 0, Y: 0, W: 100000, H: 100000}, pptxtest.P("before")),
+		// The group shows a 4000000 x 2000000 EMU child space at 1000000,1000000
+		// as 2000000 x 1000000: every child is halved.
+		pptxtest.Group(
+			pptxtest.Frame{X: 1000000, Y: 1000000, W: 2000000, H: 1000000},
+			pptxtest.Frame{X: 0, Y: 0, W: 4000000, H: 2000000},
+			pptxtest.TextBox(pptxtest.Frame{X: 2000000, Y: 1000000, W: 1000000, H: 500000}, pptxtest.P("in1")),
+			pptxtest.TextBox(pptxtest.Frame{X: 0, Y: 0, W: 400000, H: 200000}, pptxtest.P("in2"))),
+		pptxtest.TextBox(pptxtest.Frame{X: 0, Y: 0, W: 100000, H: 100000}, pptxtest.P("after")))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var order []string
+	for _, sh := range p.Slides[0].Shapes {
+		order = append(order, textOfShape(sh))
+	}
+	if want := []string{"before", "in1", "in2", "after"}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("shape order = %q, want %q", order, want)
+	}
+	// in1: x = 1000000 + (2000000-0)*0.5, y = 1000000 + 1000000*0.5, size halved
+	if got, want := emuFrame(p.Slides[0].Shapes[1]), [4]float64{2000000, 1500000, 500000, 250000}; !sameEMU(got, want) {
+		t.Errorf("in1 frame (EMU) = %v, want %v", got, want)
+	}
+	if got, want := emuFrame(p.Slides[0].Shapes[2]), [4]float64{1000000, 1000000, 200000, 100000}; !sameEMU(got, want) {
+		t.Errorf("in2 frame (EMU) = %v, want %v", got, want)
+	}
+}
+
+func TestNestedGroupTransformsCompose(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Add(
+		// Outer: child space 1000000 square shown as 2000000 square at the slide origin (x2).
+		pptxtest.Group(
+			pptxtest.Frame{X: 0, Y: 0, W: 2000000, H: 2000000},
+			pptxtest.Frame{X: 0, Y: 0, W: 1000000, H: 1000000},
+			// Inner, in outer child coordinates: child space 50000..150000 shown as
+			// 100000..300000 (x2 again, so x4 overall).
+			pptxtest.Group(
+				pptxtest.Frame{X: 100000, Y: 100000, W: 200000, H: 200000},
+				pptxtest.Frame{X: 50000, Y: 50000, W: 100000, H: 100000},
+				pptxtest.TextBox(pptxtest.Frame{X: 60000, Y: 60000, W: 10000, H: 10000}, pptxtest.P("deep")))))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// inner child space -> outer child space: 100000 + (60000-50000)*2 = 120000, size 20000;
+	// outer child space -> slide: 120000*2 = 240000, size 40000.
+	if got, want := emuFrame(p.Slides[0].Shapes[0]), [4]float64{240000, 240000, 40000, 40000}; !sameEMU(got, want) {
+		t.Errorf("frame (EMU) = %v, want %v", got, want)
+	}
+}
+
+func TestAGroupWhoseChildSpaceHasNoExtentIsNotScaled(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Add(pptxtest.Group(
+		pptxtest.Frame{X: 1000000, Y: 1000000, W: 2000000, H: 1000000},
+		pptxtest.Frame{X: 0, Y: 0, W: 0, H: 0},
+		pptxtest.TextBox(pptxtest.Frame{X: 500000, Y: 0, W: 300000, H: 100000}, pptxtest.P("x"))))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Scale 1 (not a division by zero): the child just moves with the group's offset.
+	if got, want := emuFrame(p.Slides[0].Shapes[0]), [4]float64{1500000, 1000000, 300000, 100000}; !sameEMU(got, want) {
+		t.Errorf("frame (EMU) = %v, want %v", got, want)
+	}
+}
+
+// Fixture C slide 4 (slide1.xml): a text box first in z-order, an empty title,
+// a content placeholder, then a group holding two text boxes and a picture (with
+// an identity transform: a:off equals a:chOff and a:ext equals a:chExt).
+func TestFixtureCGroupIsFlattenedInPlaceAndTheEmptyTitleIsKept(t *testing.T) {
+	p, err := pptx.Open("testdata/fixture-c-mixed.pptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := p.Slides[3]
+
+	var kinds []pptx.ShapeKind
+	var texts []string
+	for _, sh := range s.Shapes {
+		kinds = append(kinds, sh.Kind)
+		texts = append(texts, textOfShape(sh))
+	}
+	wantKinds := []pptx.ShapeKind{pptx.ShapeTextBox, pptx.ShapeTitle, pptx.ShapeObject, pptx.ShapeTextBox, pptx.ShapeTextBox, pptx.ShapePicture}
+	if !reflect.DeepEqual(kinds, wantKinds) {
+		t.Errorf("kinds = %v, want %v", kinds, wantKinds)
+	}
+	wantTexts := []string{"Footnote before body in z-order", "", "Orphaned content", "Grouped one", "Grouped two", ""}
+	if !reflect.DeepEqual(texts, wantTexts) {
+		t.Errorf("texts = %q, want %q", texts, wantTexts)
+	}
+	icon := s.Shapes[5]
+	if icon.Picture.Alt != "Grouped icon" {
+		t.Errorf("icon alt = %q, want %q", icon.Picture.Alt, "Grouped icon")
+	}
+	// <a:off x="6200000" y="4300000"/><a:ext cx="600000" cy="600000"/>
+	if got, want := emuFrame(icon), [4]float64{6200000, 4300000, 600000, 600000}; !sameEMU(got, want) {
+		t.Errorf("icon frame (EMU) = %v, want %v", got, want)
+	}
+}
+
+// Fixture C slide 5: a text box (not a placeholder) with three paragraphs: plain,
+// with an explicit bullet, and a nested one with an explicit bullet. No layout
+// or master applies; the 18 pt comes from the presentation's defaultTextStyle.
+// That style only defines lvl1pPr (PowerPoint writes all nine levels), so the
+// nested paragraph has nothing to inherit its size from: 0, "could not be resolved".
+func TestFixtureCTextBoxBulletsAndDefaultSize(t *testing.T) {
+	p, err := pptx.Open("testdata/fixture-c-mixed.pptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	char := pptx.Bullet{Kind: pptx.BulletChar}
+	if got, want := listOf(t, p.Slides[4], pptx.ShapeTextBox), []listItem{{0, pptx.Bullet{}}, {0, char}, {1, char}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("list = %+v, want %+v", got, want)
+	}
+	if got, want := sizesOf(t, p.Slides[4], pptx.ShapeTextBox), []float64{18, 18, 0}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sizes = %v, want %v", got, want)
+	}
+}
+
+func TestSlideLayoutKindComesFromTheLayoutsTypeAttribute(t *testing.T) {
+	d := pptxtest.New()
+	d.Layout("twoTxTwoObj").Type = "comparison" // not what PowerPoint writes, but accepted
+	var want []pptx.LayoutKind
+	for _, c := range []struct {
+		layout string
+		kind   pptx.LayoutKind
+	}{
+		{"title", pptx.LayoutTitle},
+		{"secHead", pptx.LayoutSectionHeader},
+		{"twoObj", pptx.LayoutTwoObject},
+		{"comparison", pptx.LayoutComparison},
+		{"obj", pptx.LayoutOther},
+		{"titleOnly", pptx.LayoutOther},
+	} {
+		d.AddSlide(c.layout).Title("x")
+		want = append(want, c.kind)
+	}
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []pptx.LayoutKind
+	for _, s := range p.Slides {
+		got = append(got, s.Layout)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("layout kinds = %v, want %v", got, want)
+	}
+}
+
+// What PowerPoint writes for its Comparison layout is type="twoTxTwoObj", and
+// fixture B's third slide uses type="twoObj"; fixture A has "title" and "secHead".
+func TestFixtureLayoutKinds(t *testing.T) {
+	b, err := pptx.Open("testdata/fixture-b-bullets.pptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Slides[2].Layout; got != pptx.LayoutTwoObject {
+		t.Errorf("fixture B slide 3 layout = %v, want LayoutTwoObject", got)
+	}
+	a, err := pptx.Open("testdata/fixture-a-title.pptx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Slides[0].Layout != pptx.LayoutTitle || a.Slides[1].Layout != pptx.LayoutSectionHeader {
+		t.Errorf("fixture A layouts = %v, %v; want LayoutTitle, LayoutSectionHeader", a.Slides[0].Layout, a.Slides[1].Layout)
+	}
+
+	d := pptxtest.New()
+	d.AddSlide("twoTxTwoObj").Title("x") // the builder's Comparison layout, as PowerPoint writes it
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Slides[0].Layout; got != pptx.LayoutComparison {
+		t.Errorf("twoTxTwoObj layout = %v, want LayoutComparison", got)
+	}
+}
+
+func TestListLevelsAreKeptAndClampedToZeroThroughEight(t *testing.T) {
+	level := func(n int, text string) pptxtest.Paragraph {
+		p := pptxtest.P(text)
+		p.Level = n
+		return p
+	}
+	d := pptxtest.New()
+	d.AddSlide("obj").Placeholder(pptxtest.PH{Idx: 1},
+		level(0, "zero"), level(3, "three"), level(8, "eight"),
+		level(9, "nine is not a level"), level(-1, "minus one is not either"))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []int
+	for _, item := range listOf(t, p.Slides[0], pptx.ShapeObject) {
+		got = append(got, item.level)
+	}
+	if want := []int{0, 3, 8, 8, 0}; !reflect.DeepEqual(got, want) {
+		t.Errorf("levels = %v, want %v", got, want)
+	}
+}
+
+func TestShapesWithoutATextBodyAreNotInTheModel(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").
+		Title("Only the title").
+		Add(
+			// a filled rectangle with no text body, and a connector
+			pptxtest.Raw(`<p:sp><p:nvSpPr><p:cNvPr id="40" name="Rectangle 39"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`+
+				`<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`+
+				`<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>`),
+			pptxtest.Raw(`<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="41" name="Straight Connector 40"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>`+
+				`<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="0"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom></p:spPr></p:cxnSp>`))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := len(p.Slides[0].Shapes); n != 1 || p.Slides[0].Shapes[0].Kind != pptx.ShapeTitle {
+		t.Errorf("shapes = %+v, want only the title", p.Slides[0].Shapes)
+	}
+}

@@ -108,7 +108,11 @@ func (k *pkg) xml(name string) (*node, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseXML(data)
+	root, err := parseXML(data)
+	if errors.Is(err, ErrBadPackage) {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return root, err
 }
 
 type missingPartError struct{ name string }

@@ -15,10 +15,11 @@ var (
 	ErrStrict = errors.New("Strict OOXML is not supported; save as a regular .pptx")
 
 	// ErrBadPackage means the package is malformed or unsafe: a relationship
-	// that points outside the package, or a part that is missing.
+	// that points outside the package, a part that is missing, or a part that
+	// is not well-formed XML.
 	ErrBadPackage = errors.New("malformed .pptx package")
 
 	// ErrLimit means the package exceeds one of the safety limits (see
-	// MaxEntries, MaxXMLPartSize, MaxImageSize and MaxTotalRead).
+	// MaxEntries, MaxXMLPartSize, MaxXMLElements, MaxGroupDepth, MaxImageSize and MaxTotalRead).
 	ErrLimit = errors.New("the .pptx exceeds a safety limit")
 )

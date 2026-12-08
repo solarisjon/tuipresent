@@ -219,3 +219,57 @@ func TestOpenRejectsAnXMLPartWithTooManyElements(t *testing.T) {
 		t.Fatalf("err = %v, want pptx.ErrLimit mentioning elements", err)
 	}
 }
+
+// Part names are cleaned and never end in "/", so an archive's directory entry
+// cannot be mistaken for a part: aiming a relationship at one finds nothing.
+func TestADirectoryEntryIsNotAPart(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Hello").PartTarget("slides/") // the directory entry below
+	d.RawEntry("ppt/slides/", nil)
+
+	_, err := pptx.Open(d.Write(t))
+
+	if !errors.Is(err, pptx.ErrBadPackage) || !strings.Contains(err.Error(), "missing part ppt/slides") {
+		t.Fatalf("err = %v, want pptx.ErrBadPackage: missing part ppt/slides", err)
+	}
+}
+
+func TestOpenReportsAPartThatIsNotWellFormedXMLByName(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Hello")
+	d.RawEntry("ppt/slides/slide1.xml", []byte("<p:sld><p:cSld>this is cut off"))
+
+	_, err := pptx.Open(d.Write(t))
+
+	if !errors.Is(err, pptx.ErrBadPackage) || !strings.Contains(err.Error(), "ppt/slides/slide1.xml") {
+		t.Fatalf("err = %v, want pptx.ErrBadPackage naming ppt/slides/slide1.xml", err)
+	}
+}
+
+func TestOpenRejectsGroupsNestedDeeperThanTheLimit(t *testing.T) {
+	// Reading groups recurses once per level, so a hostile file could nest them
+	// until the stack is gone. Real decks nest a handful of levels.
+	lower(t, &pptx.MaxGroupDepth, 2)
+	f := pptxtest.Frame{X: 0, Y: 0, W: 1000, H: 1000}
+	leaf := pptxtest.TextBox(f, pptxtest.P("deep"))
+	nest := func(levels int) pptxtest.Shape {
+		s := leaf
+		for i := 0; i < levels; i++ {
+			s = pptxtest.Group(f, f, s)
+		}
+		return s
+	}
+	ok := pptxtest.New()
+	ok.AddSlide("titleOnly").Add(nest(2))
+	if _, err := pptx.Open(ok.Write(t)); err != nil {
+		t.Errorf("two levels: %v, want success", err)
+	}
+	tooDeep := pptxtest.New()
+	tooDeep.AddSlide("titleOnly").Add(nest(3))
+
+	_, err := pptx.Open(tooDeep.Write(t))
+
+	if !errors.Is(err, pptx.ErrLimit) || !strings.Contains(err.Error(), "groups") {
+		t.Fatalf("three levels: err = %v, want pptx.ErrLimit mentioning groups", err)
+	}
+}

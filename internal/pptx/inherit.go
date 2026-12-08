@@ -8,9 +8,13 @@ type reader struct {
 	k        *pkg
 	parsed   map[string]*node
 	defaults *node // p:defaultTextStyle of the presentation, or nil
+
+	slideW, slideH float64 // slide size in EMU
 }
 
-// xml returns the parsed part, parsing each part once.
+// xml returns a parsed part, parsing each part once. It is for the parts many
+// slides share (layouts and masters); slides and notes are read once and not
+// kept.
 func (r *reader) xml(name string) (*node, error) {
 	if n, ok := r.parsed[name]; ok {
 		return n, nil
@@ -111,7 +115,16 @@ func spTreeShapes(root *node) []*node {
 	return root.child("cSld").child("spTree").children("sp")
 }
 
-func placeholderOf(sp *node) *node { return sp.child("nvSpPr").child("nvPr").child("ph") }
+// placeholderOf returns the p:ph element of a shape, or nil. Shapes keep it in
+// different wrappers: nvSpPr for p:sp, nvPicPr for p:pic, nvGraphicFramePr.
+func placeholderOf(shape *node) *node {
+	for _, wrapper := range []string{"nvSpPr", "nvPicPr", "nvGraphicFramePr"} {
+		if nv := shape.child(wrapper); nv != nil {
+			return nv.child("nvPr").child("ph")
+		}
+	}
+	return nil
+}
 
 // matchLayoutPlaceholder finds the layout placeholder a slide placeholder
 // inherits from: the one with the same idx if the slide placeholder has one,
