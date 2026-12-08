@@ -54,6 +54,7 @@ func TestEyebrowIsSmallAllCapsTextJustAboveTheTitle(t *testing.T) {
 		{"mixed case", text(100, 40, 200, 20, 12, "Small Caps"), asParagraph("Small Caps")},
 		{"too big", text(100, 40, 200, 30, 21, "SMALL CAPS"), asParagraph("SMALL CAPS")},
 		{"fewer than three letters", text(100, 40, 200, 20, 12, "AI"), asParagraph("AI")},
+		{"exactly three letters", text(100, 40, 200, 20, 12, "NEW"), "Big Title\n===\n\n<!-- subtitle: NEW -->\n"},
 		{"below the title", text(100, 200, 200, 20, 12, "SMALL CAPS"), asParagraph("SMALL CAPS")},
 		{"just inside 1.5 T above", text(100, 30.5, 200, 20, 12, "SMALL CAPS"), asEyebrow},
 		{"just outside 1.5 T above", text(100, 29.5, 200, 20, 12, "SMALL CAPS"), asParagraph("SMALL CAPS")},
@@ -229,5 +230,64 @@ func TestTheQuoteIsTheNextTextWithLettersAndAPictureIsNotItsAttribution(t *testi
 	want := "1/3\n\n*“To be or not to be.”*\n\n![image:width:10%](a_assets/image01.png)\n\n**Somebody**\n"
 	if got != want {
 		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTheColumnToleranceIsAShareOfTheSlideWidth(t *testing.T) {
+	// Two lines of one size under the title, their left edges and centres 8 pt
+	// apart: one column (a stack, so no subtitle) when the slide is 960 pt wide
+	// and the tolerance 9.6 pt, two columns when it is 480 pt wide (4.8 pt).
+	cases := []struct {
+		name  string
+		width float64
+		want  string
+	}{
+		{"960 pt wide", 960, "Big Title\n===\n\nJust a sentence\n\nAnother sentence\n"},
+		{"480 pt wide", 480, "Big Title\n===\n\n<!-- subtitle: Just a sentence -->\n\nAnother sentence\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := pptxtest.New(pptxtest.WithSlideSize(emu(c.width), emu(540)))
+			d.AddSlide("titleOnly").Add(
+				text(100, 20, 300, 40, 40, "Big Title"),
+				text(100, 70, 200, 25, 20, "Just a sentence"),
+				text(108, 100, 200, 25, 20, "Another sentence"))
+
+			if got := convertDeck(t, d, convert.Options{}).Markdown; got != c.want {
+				t.Errorf("markdown:\n%s\nwant:\n%s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestATextInTheTitlesRowIsNotUnderTheTitle(t *testing.T) {
+	// 40 pt title: texts with a top within 10 pt of its top are in its row.
+	cases := []struct {
+		name string
+		top  float64
+		want string
+	}{
+		{"same top", 20, "Big Title\n===\n\nSide note\n"},
+		{"just inside the row", 29, "Big Title\n===\n\nSide note\n"},
+		{"just below the row", 31, "Big Title\n===\n\n<!-- subtitle: Side note -->\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := slideOf(t,
+				text(50, 20, 300, 50, 40, "Big Title"),
+				text(500, c.top, 200, 25, 20, "Side note"))
+
+			if res.Markdown != c.want {
+				t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, c.want)
+			}
+		})
+	}
+}
+
+func TestATitleOfTwoLettersIsATitle(t *testing.T) {
+	res := slideOf(t, text(50, 20, 300, 60, 50, "Go"), text(50, 150, 300, 30, 20, "Body"))
+
+	if want := "Go\n===\n\nBody\n"; res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
 }

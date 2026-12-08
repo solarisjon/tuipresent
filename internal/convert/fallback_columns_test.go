@@ -48,6 +48,9 @@ func TestAFilledRectangleAroundTwoTextBoxesIsACard(t *testing.T) {
 		{"ellipses", []pptxtest.Shape{
 			shape("ellipse", frame(50, 150, 400, 200), true), shape("ellipse", frame(500, 150, 400, 200), true), a1, a2, b1, b2}, asParagraphs},
 		{"panels over 35 percent of the slide", []pptxtest.Shape{card(30, 140, 460, 400), card(500, 140, 460, 400), a1, a2, b1, b2}, asParagraphs},
+		{"text outside the cards", []pptxtest.Shape{
+			card(50, 150, 400, 200), card(500, 150, 400, 200), a1, a2, b1, b2, text(60, 400, 300, 30, 20, "Footer")},
+			"Cards\n===\n\n<!-- column_layout: [1, 1] -->\n\n<!-- column: 0 -->\n\nA1\n\nA2 more\n\n<!-- column: 1 -->\n\nB1\n\nB2 more\n\n<!-- reset_layout -->\n\nFooter\n"},
 		{"a card with one text box", []pptxtest.Shape{
 			card(50, 150, 400, 200), card(500, 150, 400, 200), a1, a2, b1, text(630, 420, 230, 30, 20, "B2 more")}, asParagraphs},
 	}

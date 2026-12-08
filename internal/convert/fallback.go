@@ -25,6 +25,10 @@ const (
 	// cardMaxArea: a filled rectangle behind text is a card only if it covers at
 	// most this share of the slide (a background panel is not a card).
 	cardMaxArea = 0.35
+	// overlapMin: two text boxes overlap when the part they share covers at
+	// least this share of the smaller one. Boxes are often a little taller than
+	// their text, so the lines of a stack touch by a few points; that is not it.
+	overlapMin = 0.5
 	// markerMax: a bullet marker is a filled shape at most this share of H on a side.
 	markerMax = 0.045
 	// markerGap: a marker is at most this share of W from the line it marks.
@@ -98,6 +102,7 @@ type placed struct {
 	left, top, width, height float64
 	text                     string  // the paragraphs of a text box, joined by a space
 	size                     float64 // the largest font size of a text box
+	mixed                    bool    // a text box whose paragraphs differ in font size
 	role                     role
 	row                      *columnRow // the row of columns the text box is in, if any
 }
@@ -111,24 +116,19 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 	var shapes []*placed
 	for _, sh := range s.Shapes {
 		switch sh.Kind {
-		case pptx.ShapeTextBox, pptx.ShapePicture, pptx.ShapeTable, pptx.ShapeSkipped, pptx.ShapeDecoration:
+		case pptx.ShapeTextBox, pptx.ShapePicture, pptx.ShapeTable, pptx.ShapeSkipped, pptx.ShapeDecoration, pptx.ShapeConnector:
 			p := &placed{shape: sh, left: sh.Frame.X * size.Width, top: sh.Frame.Y * size.Height,
 				width: sh.Frame.Width * size.Width, height: sh.Frame.Height * size.Height}
 			if p.isText() {
-				p.text, p.size = textAndSize(sh)
-				if p.text == "" {
+				p.text, p.size, p.mixed = textAndSize(sh)
+				if p.text == "" || offSlide(p, size) {
 					continue
 				}
 			}
 			shapes = append(shapes, p)
 		}
 	}
-	sort.SliceStable(shapes, func(i, j int) bool {
-		if shapes[i].top != shapes[j].top {
-			return shapes[i].top < shapes[j].top
-		}
-		return shapes[i].left < shapes[j].left
-	})
+	readingOrder(shapes)
 	var w slideBlocks
 	if reason := classify(shapes, size); reason != "" {
 		c.warn(n, "%s, so the structure is not guessed; written as plain paragraphs in reading order", reason)
@@ -197,18 +197,45 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 	return w.chunk(s)
 }
 
+// offSlide reports whether the centre of a shape is off the slide. Such a shape
+// is not seen in the slide show; it is ignored.
+func offSlide(p *placed, slide pptx.Size) bool {
+	cx, cy := p.left+p.width/2, p.top+p.height/2
+	return cx < 0 || cx > slide.Width || cy < 0 || cy > slide.Height
+}
+
+// readingOrder sorts shapes top to bottom and, within a row, left to right. A
+// row is the shapes whose tops are within rowDY of the font size of the topmost,
+// so a box a point or two higher than its neighbour does not jump ahead of it.
+func readingOrder(shapes []*placed) {
+	sort.SliceStable(shapes, func(i, j int) bool { return shapes[i].top < shapes[j].top })
+	for start := 0; start < len(shapes); {
+		end := start + 1
+		for end < len(shapes) && shapes[end].top-shapes[start].top <= rowDY*shapes[start].size {
+			end++
+		}
+		row := shapes[start:end]
+		sort.SliceStable(row, func(i, j int) bool { return row[i].left < row[j].left })
+		start = end
+	}
+}
+
 // textAndSize is the text of a text box (its non-blank paragraphs joined by a
-// space) and its font size, the largest of its paragraphs.
-func textAndSize(sh pptx.Shape) (string, float64) {
+// space), its font size, the largest of its paragraphs, and whether its
+// paragraphs differ in size.
+func textAndSize(sh pptx.Shape) (text string, size float64, mixed bool) {
 	var parts []string
-	size := 0.0
+	smallest := 0.0
 	for _, para := range sh.Paragraphs {
 		if t := strings.TrimSpace(paragraphText(para)); t != "" {
 			parts = append(parts, t)
 			size = max(size, para.Size)
+			if smallest == 0 || para.Size < smallest {
+				smallest = para.Size
+			}
 		}
 	}
-	return strings.Join(parts, " "), size
+	return strings.Join(parts, " "), size, !equalSize(size, smallest)
 }
 
 // classify decides what the text boxes are, in reading order, and says why it
@@ -217,8 +244,21 @@ func classify(shapes []*placed, slide pptx.Size) (refusal string) {
 	if sizesUnresolved(shapes) {
 		return "a font size cannot be resolved"
 	}
+	for _, p := range shapes {
+		if p.shape.Kind == pptx.ShapeConnector {
+			return "the slide has connectors, so it is a diagram"
+		}
+		if p.mixed {
+			return "a text box mixes font sizes"
+		}
+	}
 	claimQuote(shapes, slide)
-	claimHeading(shapes, slide)
+	if overlapping(shapes) {
+		return "text boxes overlap"
+	}
+	if refusal := claimHeading(shapes, slide); refusal != "" {
+		return refusal
+	}
 	if refusal := claimColumns(shapes, slide); refusal != "" {
 		return refusal
 	}
@@ -226,17 +266,55 @@ func classify(shapes []*placed, slide pptx.Size) (refusal string) {
 	return ""
 }
 
-// claimHeading finds the title, and the eyebrow or subtitle above or under it.
-func claimHeading(shapes []*placed, slide pptx.Size) {
-	var title *placed
-	for _, p := range shapes {
-		if p.isText() && p.role == roleParagraph && letterCount(p.text) >= 2 && !isNumeric(p.text) && (title == nil || p.size > title.size) {
-			title = p
+// overlapping reports whether two text boxes lie over each other. The dropped
+// quotation mark of a quote is not counted.
+func overlapping(shapes []*placed) bool {
+	for i, a := range shapes {
+		for _, b := range shapes[i+1:] {
+			if !a.isText() || !b.isText() || a.role == roleGlyph || b.role == roleGlyph {
+				continue
+			}
+			w := min(a.left+a.width, b.left+b.width) - max(a.left, b.left)
+			h := min(a.top+a.height, b.top+b.height) - max(a.top, b.top)
+			smaller := min(a.width*a.height, b.width*b.height)
+			if w > 0 && h > 0 && smaller > 0 && w*h >= overlapMin*smaller {
+				return true
+			}
 		}
 	}
-	if title == nil {
-		return
+	return false
+}
+
+// claimHeading finds the title, and the eyebrow or subtitle above or under it.
+// Two texts of the title's size in different columns are a tie it will not break:
+// it refuses the slide. Equal texts in one column are a stack and no title.
+func claimHeading(shapes []*placed, slide pptx.Size) (refusal string) {
+	var candidates []*placed
+	largest := 0.0
+	for _, p := range shapes {
+		if p.isText() && p.role == roleParagraph && letterCount(p.text) >= 2 && !isNumeric(p.text) {
+			candidates = append(candidates, p)
+			largest = max(largest, p.size)
+		}
 	}
+	var tied []*placed // the candidates of the largest size
+	for _, p := range candidates {
+		if equalSize(p.size, largest) {
+			tied = append(tied, p)
+		}
+	}
+	if len(tied) == 0 {
+		return ""
+	}
+	for _, p := range tied[1:] {
+		if !sameColumn(tied[0], p, slide) {
+			return "two texts tie for the title"
+		}
+	}
+	if len(tied) > 1 {
+		return "" // a stack of equal lines: none of them is the title
+	}
+	title := tied[0]
 	title.role = roleTitle
 	var eyebrow *placed // the nearest eligible text above the title
 	for _, p := range shapes {
@@ -248,16 +326,17 @@ func claimHeading(shapes []*placed, slide pptx.Size) {
 	}
 	if eyebrow != nil {
 		eyebrow.role = roleEyebrow
-		return // the eyebrow has the subtitle slot; the sentence under the title is a paragraph
+		return "" // the eyebrow has the subtitle slot; the sentence under the title is a paragraph
 	}
 	for _, p := range shapes { // reading order: the first text under the title
-		if p.isText() && p.role == roleParagraph && p.top > title.top {
+		if p.isText() && p.role == roleParagraph && p.top-title.top > rowDY*title.size { // below the title's row
 			if p.top-title.top <= subGap*title.size && p.size <= subMaxRatio*title.size && !inStack(p, shapes, slide) {
 				p.role = roleSubtitle
 			}
 			break
 		}
 	}
+	return ""
 }
 
 // claimBullets finds a list drawn with markers: small filled shapes (a dot, a
@@ -561,15 +640,16 @@ func sameColumn(a, b *placed, slide pptx.Size) bool {
 	return math.Abs(a.left-b.left) <= tol || math.Abs(a.left+a.width/2-b.left-b.width/2) <= tol
 }
 
-// centred reports whether the first text on the slide starts at centredTop of
+// centred reports whether the topmost text on the slide starts at centredTop of
 // its height or lower.
 func centred(shapes []*placed, slide pptx.Size) bool {
-	for _, p := range shapes { // reading order: the first text box is the highest
-		if p.isText() {
-			return p.top >= centredTop*slide.Height
+	top, found := 0.0, false
+	for _, p := range shapes {
+		if p.isText() && (!found || p.top < top) {
+			top, found = p.top, true
 		}
 	}
-	return false
+	return found && top >= centredTop*slide.Height
 }
 
 // numeric matches a number with an optional sign, currency, unit or plus: "01",

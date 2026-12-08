@@ -4,10 +4,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/solarisjon/tuipresent/internal/convert"
+	"github.com/solarisjon/tuipresent/internal/pptx"
 	"github.com/solarisjon/tuipresent/internal/pptx/pptxtest"
 )
 
@@ -148,11 +150,16 @@ var asSampled = scale{1, 1, 1}
 
 func (sc scale) emu(points, by float64) int64 { return int64(math.Round(points * by * 12700)) }
 
-// addSample adds slide number n of the sample, rescaled, to d.
-func addSample(d *pptxtest.Deck, n int, sc scale) {
+// addSample adds slide number n of the sample, rescaled, to d. With reversed the
+// shapes are added back to front: the z-order is not the reading order.
+func addSample(d *pptxtest.Deck, n int, sc scale, reversed bool) {
 	s := sampleSlides[n]
 	slide := d.AddSlide("titleOnly")
-	for _, sh := range s.shapes {
+	shapes := slices.Clone(s.shapes)
+	if reversed {
+		slices.Reverse(shapes)
+	}
+	for _, sh := range shapes {
 		f := pptxtest.Frame{X: sc.emu(sh.x, sc.x), Y: sc.emu(sh.y, sc.y), W: sc.emu(sh.w, sc.x), H: sc.emu(sh.h, sc.y)}
 		if sh.text == "" {
 			slide.Add(pptxtest.Rect(f, true))
@@ -201,7 +208,7 @@ func goldenSlide(t *testing.T, n int) string {
 func checkSampleSlide(t *testing.T, n int) []string {
 	t.Helper()
 	d := sampleDeck(asSampled)
-	addSample(d, n, asSampled)
+	addSample(d, n, asSampled, false)
 	res := convertDeck(t, d, convert.Options{})
 	if want := goldenSlide(t, n); res.Markdown != want {
 		t.Errorf("sample slide %d:\n%s\nwant (testdata/keynote-sample.md):\n%s", n, res.Markdown, want)
@@ -254,5 +261,83 @@ func TestSampleSlide7FourLabelsWithTheirTextAreColumnsNotATimeline(t *testing.T)
 func TestSampleSlide5MarkersBesideSameSizeLinesMakeAList(t *testing.T) {
 	if warns := checkSampleSlide(t, 5); len(warns) != 0 {
 		t.Errorf("warnings = %q, want none", warns)
+	}
+}
+
+// wholeGolden is the golden deck as it is on disk.
+func wholeGolden(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "keynote-sample.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// convertSample converts the eight slides of the sample as one deck.
+func convertSample(t *testing.T, sc scale, reversed bool) convert.Result {
+	t.Helper()
+	d := sampleDeck(sc)
+	for n := 1; n <= 8; n++ {
+		addSample(d, n, sc, reversed)
+	}
+	return convertDeck(t, d, convert.Options{})
+}
+
+func TestTheWholeSampleDeckConvertsToTheWholeGolden(t *testing.T) {
+	res := convertSample(t, asSampled, false)
+
+	if golden := wholeGolden(t); res.Markdown != golden {
+		t.Errorf("markdown differs from testdata/keynote-sample.md:\n%s\nwant:\n%s", res.Markdown, golden)
+	}
+	if res.Slides != 8 || res.Notes != 8 || len(res.Warnings) != 0 {
+		t.Errorf("Slides = %d, Notes = %d, Warnings = %q, want 8, 8 and none", res.Slides, res.Notes, res.Warnings)
+	}
+}
+
+func TestTheSampleDeckConvertsIdenticallyWhenItsShapesAreRescaledOrReordered(t *testing.T) {
+	cases := []struct {
+		name     string
+		sc       scale
+		reversed bool
+	}{
+		{"half size", scale{0.5, 0.5, 0.5}, false},
+		{"4:3: slide and x scaled to three quarters, sizes and y kept", scale{0.75, 1, 1}, false},
+		{"shape tree of every slide reversed", asSampled, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res := convertSample(t, c.sc, c.reversed)
+
+			if golden := wholeGolden(t); res.Markdown != golden {
+				t.Errorf("markdown differs from testdata/keynote-sample.md:\n%s", res.Markdown)
+			}
+			if len(res.Warnings) != 0 {
+				t.Errorf("warnings = %q, want none", res.Warnings)
+			}
+		})
+	}
+}
+
+// The real file is not committed. Point TUIPRESENT_PPTX_SAMPLE at it to check
+// that it, and not only the deck rebuilt from its numbers, converts to the golden.
+func TestTheRealSampleFileConvertsToTheWholeGolden(t *testing.T) {
+	path := os.Getenv("TUIPRESENT_PPTX_SAMPLE")
+	if path == "" {
+		t.Skip("set TUIPRESENT_PPTX_SAMPLE to the real sample .pptx to run this")
+	}
+	p, err := pptx.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := convert.Deck(p, convert.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if golden := wholeGolden(t); res.Markdown != golden {
+		t.Errorf("markdown differs from testdata/keynote-sample.md:\n%s\nwant:\n%s", res.Markdown, golden)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
 	}
 }
