@@ -171,6 +171,9 @@ func autolinkStarts(rs []rune, numeric []bool) {
 // parser, where only a backslash escapes. Newlines become spaces.
 func EscapeTitle(s string) string {
 	flat := flatten(s)
+	if strings.TrimSpace(flat) == "---" {
+		return `\---` // a line of exactly --- is front matter's delimiter
+	}
 	rs := []rune(flat)
 	// A title is a line of the deck before it is a title: at its start "<!--"
 	// would open a note or directive, and "![" would make an image line.

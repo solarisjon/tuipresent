@@ -385,3 +385,17 @@ func TestEscapeNoteKeepsParagraphsAndEscapesEachOne(t *testing.T) {
 		})
 	}
 }
+
+// A deck that starts with a line of exactly "---" opens front matter, and the
+// next such line closes it, so two slides titled "---" would turn the deck
+// into YAML. (Body text cannot do this: its leading dash is escaped.)
+func TestEscapeTitleOfThreeDashesIsNotFrontMatter(t *testing.T) {
+	title := EscapeTitle("---")
+	deck := title + "\n===\n\nOne\n\n<!-- end_slide -->\n\n" + title + "\n===\n\nTwo\n"
+	if err := Verify(deck, 2, 0); err != nil {
+		t.Errorf("Verify(%q) = %v, want nil", deck, err)
+	}
+	if got, want := EscapeTitle("--- and more"), "--- and more"; got != want {
+		t.Errorf("EscapeTitle() = %q, want %q", got, want)
+	}
+}
