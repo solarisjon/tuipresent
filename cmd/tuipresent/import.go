@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,80 +9,233 @@ import (
 	"strings"
 
 	"github.com/solarisjon/tuipresent/internal/convert"
+	"github.com/solarisjon/tuipresent/internal/deck"
 	"github.com/solarisjon/tuipresent/internal/pptx"
+	"github.com/solarisjon/tuipresent/internal/render"
 )
+
+// importUsage is the command line of -import, for the usage text.
+const importUsage = "tuipresent -import deck.pptx [-out DECK.md] [-theme NAME] [-force] [-dry-run] [-w N] [-h N]"
 
 // importOpts are the -import settings.
 type importOpts struct {
-	paths []string // the positional arguments: exactly one, the .pptx
-	w, h  int
+	paths  []string // the positional arguments: exactly one, the .pptx
+	out    string   // -out: the deck to write
+	theme  string   // -theme
+	force  bool     // -force: replace an existing deck
+	dryRun bool     // -dry-run: say what would be written, write nothing
+	w, h   int
+
+	// The modes -import cannot be combined with. main.go copies its flags
+	// here so that runImport owns the conflict check.
+	check, dump, notes, installSkill, printSkill bool
+	export                                       string // -export MODE
+}
+
+// conflicts names the flags set that -import cannot be combined with.
+func (o importOpts) conflicts() []string {
+	var out []string
+	for _, m := range []struct {
+		flag string
+		set  bool
+	}{
+		{"-check", o.check}, {"-dump", o.dump}, {"-export", o.export != ""},
+		{"-notes", o.notes}, {"-install-skill", o.installSkill}, {"-print-skill", o.printSkill},
+	} {
+		if m.set {
+			out = append(out, m.flag)
+		}
+	}
+	return out
 }
 
 // runImport converts a .pptx into a deck and returns the exit status.
 func runImport(o importOpts, stdout, stderr io.Writer) int {
+	if c := o.conflicts(); len(c) > 0 {
+		fmt.Fprintf(stderr, "-import cannot be combined with %s\n", strings.Join(c, ", "))
+		return 2
+	}
+	if len(o.paths) != 1 {
+		fmt.Fprintln(stderr, "usage: "+importUsage)
+		return 2
+	}
 	input := o.paths[0]
+	var theme deck.Theme
+	if o.theme != "" {
+		var err error
+		if theme, err = importTheme(o.theme); err != nil {
+			fmt.Fprintln(stderr, "-theme:", err)
+			return 1
+		}
+	}
 	p, err := pptx.Open(input)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	stem := strings.TrimSuffix(filepath.Base(input), filepath.Ext(input))
-	out := stem + ".md"
-	assetsDir := stem + "_assets"
+	out := o.out
+	if out == "" {
+		out = stemOf(input) + ".md"
+	}
+	assetsDir := stemOf(out) + "_assets"
 	res, err := convert.Deck(p, convert.Options{AssetsDir: assetsDir})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := writeImport(out, assetsDir, res); err != nil {
-		fmt.Fprintln(stderr, err)
+	if res.Slides == 0 {
+		fmt.Fprintln(stderr, "no slides to convert")
 		return 1
 	}
-	fmt.Fprintf(stdout, "wrote %s: %s\n", out, importSummary(res, assetsDir))
+	markdown := themeFrontMatter(theme, out) + res.Markdown
+	if !o.force {
+		if err := refuseExisting(out, assetsDir, len(res.Assets) > 0); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	verb := "would write"
+	if !o.dryRun {
+		verb = "wrote"
+		if err := writeImport(out, assetsDir, markdown, res.Assets); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+	fmt.Fprintf(stdout, "%s %s: %s\n", verb, out, importSummary(res, filepath.Join(filepath.Dir(out), assetsDir)))
 	return 0
+}
+
+// importTheme resolves -theme the way the presenter does (deckFlags): a
+// .yaml or .yml argument is a theme file, anything else a built-in name. An
+// unreadable or invalid file is an error, as for the presenter. A name that is
+// not a built-in is only a warning there (it renders in dark); an import
+// refuses it, since the deck would carry a theme nobody can load. It returns
+// the theme as the deck's front matter would hold it; a theme file is made
+// absolute.
+func importTheme(theme string) (deck.Theme, error) {
+	d := &deck.Deck{}
+	deckFlags{theme: theme}.apply(d)
+	r := render.New(d)
+	if err := r.ThemeErr(); err != nil {
+		return deck.Theme{}, err
+	}
+	if w := r.ThemeWarnings(); len(w) > 0 {
+		return deck.Theme{}, errors.New(strings.Replace(w[0], ", using dark", "", 1))
+	}
+	return d.Meta.Theme, nil
+}
+
+// themeFrontMatter is the front matter that selects theme, or "" for none. A
+// built-in is `theme: NAME`. A theme file is written as a path relative to the
+// directory of the deck at out, which is how the deck reads it; if no relative
+// path exists, the absolute one is kept.
+func themeFrontMatter(theme deck.Theme, out string) string {
+	if theme.Path != "" {
+		path := theme.Path
+		if dir, err := filepath.Abs(filepath.Dir(out)); err == nil {
+			if rel, err := filepath.Rel(dir, theme.Path); err == nil {
+				path = rel
+			}
+		}
+		return "---\ntheme:\n  path: '" + strings.ReplaceAll(filepath.ToSlash(path), "'", "''") + "'\n---\n\n"
+	}
+	if theme.Name != "" {
+		return "---\ntheme: " + strings.ToLower(strings.TrimSpace(theme.Name)) + "\n---\n\n"
+	}
+	return ""
+}
+
+// stemOf is the base name of path without its extension.
+func stemOf(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+}
+
+// refuseExisting is an error naming the deck, or the assets directory when
+// there are assets to put in it, if it already exists.
+func refuseExisting(out, assetsDir string, hasAssets bool) error {
+	targets := []string{out}
+	if hasAssets {
+		targets = append(targets, filepath.Join(filepath.Dir(out), assetsDir))
+	}
+	for _, t := range targets {
+		if _, err := os.Lstat(t); err == nil {
+			return fmt.Errorf("%s already exists; use -force to overwrite", t)
+		}
+	}
+	return nil
 }
 
 // writeImport writes the assets, then the deck. The deck goes to a temporary
 // file in its own directory first and is renamed into place once everything
 // else is written, so a failed import never leaves a half-written deck. The
 // temporary file is made before the assets so that an unwritable output
-// directory fails before anything else is written.
-func writeImport(out, assetsDir string, res convert.Result) error {
-	tmp, err := os.CreateTemp(filepath.Dir(out), "."+filepath.Base(out)+".*.tmp")
+// directory fails before anything else is written. Nothing is deleted, and a
+// file is replaced, never written through, so a symlink in its place stays a
+// problem for its owner and not for whatever it points at.
+func writeImport(out, assetsDir, markdown string, assets []convert.Asset) error {
+	tmp, err := stageFile(out)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name()) // a no-op once renamed
-	if _, err := tmp.WriteString(res.Markdown); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if len(res.Assets) > 0 {
+	if len(assets) > 0 {
 		dir := filepath.Join(filepath.Dir(out), assetsDir)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		for _, a := range res.Assets {
-			if err := os.WriteFile(filepath.Join(dir, a.Name), a.Data, 0o644); err != nil {
+		for _, a := range assets {
+			if err := replaceFile(filepath.Join(dir, a.Name), a.Data); err != nil {
 				return err
 			}
 		}
 	}
-	return os.Rename(tmp.Name(), out)
+	return replaceWith(tmp, []byte(markdown), out)
 }
 
-// importSummary is what follows "wrote DECK: " on the summary line.
-func importSummary(res convert.Result, assetsDir string) string {
+// replaceFile replaces path with data through a temporary file and a rename.
+func replaceFile(path string, data []byte) error {
+	tmp, err := stageFile(path)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // a no-op once renamed
+	return replaceWith(tmp, data, path)
+}
+
+// stageFile makes an empty temporary file next to path, with the permissions
+// of an ordinary file.
+func stageFile(path string) (*os.File, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0o644); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return nil, err
+	}
+	return f, nil
+}
+
+// replaceWith fills the staged file tmp with data and renames it to path.
+func replaceWith(tmp *os.File, data []byte, path string) error {
+	_, err := tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// importSummary is what follows "wrote DECK: " on the summary line; assets is
+// the path of the assets directory.
+func importSummary(res convert.Result, assets string) string {
 	s := fmt.Sprintf("%s, %s", count(res.Slides, "slide"), count(len(res.Warnings), "warning"))
 	if n := len(res.Assets); n > 0 {
-		s += fmt.Sprintf(", %s (%s/)", count(n, "image"), assetsDir)
+		s += fmt.Sprintf(", %s (%s/)", count(n, "image"), assets)
 	}
 	return s
 }

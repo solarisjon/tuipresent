@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/solarisjon/tuipresent/internal/deck"
 	"github.com/solarisjon/tuipresent/internal/pptx/pptxtest"
+	"github.com/solarisjon/tuipresent/internal/render"
 )
 
 // twoSlides writes a two-slide .pptx called name into its own temp directory
@@ -97,4 +99,379 @@ func dirNames(t *testing.T, dir string) []string {
 		names = append(names, e.Name())
 	}
 	return names
+}
+
+func TestImportRefusesToReplaceAnExistingDeckWithoutForce(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+	mine := filepath.Join(cwd, "quarterly.md")
+	if err := os.WriteFile(mine, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}})
+
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if !strings.Contains(stderr, "quarterly.md") || !strings.Contains(stderr, "-force") {
+		t.Errorf("stderr %q should name the file and say -force", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q, want nothing", stdout)
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "mine" {
+		t.Errorf("the existing file now holds %q", b)
+	}
+	if names := dirNames(t, cwd); len(names) != 1 {
+		t.Errorf("the working directory holds %v, want only the existing deck", names)
+	}
+}
+
+func TestImportForceReplacesTheDeckAndNothingElse(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+	for name, content := range map[string]string{
+		"quarterly.md":                "mine",
+		"other.md":                    "other",
+		"quarterly_assets/old.png":    "old image",
+		"quarterly_assets/keep/me.md": "keep",
+	} {
+		path := filepath.Join(cwd, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}, force: true})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if want := "wrote quarterly.md: 2 slides, 0 warnings\n"; stdout != want {
+		t.Errorf("stdout %q, want %q", stdout, want)
+	}
+	if d, err := deck.Load(filepath.Join(cwd, "quarterly.md")); err != nil || len(d.Slides) != 2 {
+		t.Errorf("quarterly.md was not replaced by the converted deck: %v", err)
+	}
+	for name, want := range map[string]string{"other.md": "other", "quarterly_assets/old.png": "old image", "quarterly_assets/keep/me.md": "keep"} {
+		if b, err := os.ReadFile(filepath.Join(cwd, filepath.FromSlash(name))); err != nil || string(b) != want {
+			t.Errorf("%s: %q, %v; -force must not touch files it does not write", name, b, err)
+		}
+	}
+}
+
+func TestImportDryRunWritesNothingAndSaysWhatItWouldWrite(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}, dryRun: true})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if want := "would write quarterly.md: 2 slides, 0 warnings\n"; stdout != want {
+		t.Errorf("stdout %q, want %q", stdout, want)
+	}
+	if names := dirNames(t, cwd); len(names) != 0 {
+		t.Errorf("a dry run wrote %v", names)
+	}
+}
+
+func TestImportDryRunFailsWhereTheRealRunWould(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "quarterly.md"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}, dryRun: true})
+
+	if code != 1 || !strings.Contains(stderr, "-force") || stdout != "" {
+		t.Errorf("exit %d, stdout %q, stderr %q; want exit 1, the -force error and no stdout", code, stdout, stderr)
+	}
+}
+
+func TestImportOutChoosesTheDeckPath(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cwd, "talks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join("talks", "q3.md")
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}, out: out})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if want := "wrote " + out + ": 2 slides, 0 warnings\n"; stdout != want {
+		t.Errorf("stdout %q, want %q", stdout, want)
+	}
+	if d, err := deck.Load(filepath.Join(cwd, out)); err != nil || len(d.Slides) != 2 {
+		t.Errorf("%s is not the converted deck: %v", out, err)
+	}
+	if names := dirNames(t, cwd); len(names) != 1 || names[0] != "talks" {
+		t.Errorf("the working directory holds %v, want only talks", names)
+	}
+}
+
+func TestImportThemeIsTheOnlyFrontMatter(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+
+	code, _, stderr := runIn(t, cwd, importOpts{paths: []string{in}, theme: "nord"})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	b, err := os.ReadFile(filepath.Join(cwd, "quarterly.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "---\ntheme: nord\n---\n\nFirst\n===\n"; !strings.HasPrefix(string(b), want) {
+		t.Errorf("the deck starts with %q, want it to start with %q", firstLines(string(b), 6), want)
+	}
+	d, err := deck.Load(filepath.Join(cwd, "quarterly.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Meta.Theme.Name != "nord" || len(d.Slides) != 2 {
+		t.Errorf("theme %q, %d slides; want nord and 2", d.Meta.Theme.Name, len(d.Slides))
+	}
+}
+
+func TestImportWithoutThemeWritesNoFrontMatter(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+
+	runIn(t, cwd, importOpts{paths: []string{in}})
+
+	b, err := os.ReadFile(filepath.Join(cwd, "quarterly.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(string(b), "---") {
+		t.Errorf("the deck starts with front matter: %q", firstLines(string(b), 4))
+	}
+}
+
+// firstLines is the first n lines of s, for a failure message.
+func firstLines(s string, n int) string {
+	lines := strings.SplitAfter(s, "\n")
+	if len(lines) > n {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, "")
+}
+
+func TestImportRejectsAnUnknownTheme(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}, theme: "nordd"})
+
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	if !strings.Contains(stderr, `unknown theme "nordd"`) || !strings.Contains(stderr, "nord") {
+		t.Errorf("stderr %q should say the theme is unknown and suggest nord", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout %q, want nothing", stdout)
+	}
+	if names := dirNames(t, cwd); len(names) != 0 {
+		t.Errorf("an unknown theme still wrote %v", names)
+	}
+}
+
+func TestImportThemeFileIsReferencedFromTheDeck(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cwd, "talks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "brand.yaml"), []byte("extends: nord\naccent: \"#ff8800\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join("talks", "q3.md")
+
+	code, _, stderr := runIn(t, cwd, importOpts{paths: []string{in}, out: out, theme: "brand.yaml"})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	d, err := deck.Load(filepath.Join(cwd, out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Meta.Theme.Path; got != "../brand.yaml" {
+		t.Fatalf("theme path %q (name %q), want ../brand.yaml: the path is relative to the deck", got, d.Meta.Theme.Name)
+	}
+	r := render.New(d)
+	if err := r.ThemeErr(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Theme().Palette.Accent; got != "#ff8800" {
+		t.Errorf("accent %q, want the theme file's #ff8800", got)
+	}
+}
+
+func TestImportRejectsAMissingThemeFile(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+
+	code, _, stderr := runIn(t, cwd, importOpts{paths: []string{in}, theme: "nothere.yaml"})
+
+	if code != 1 || !strings.Contains(stderr, "nothere.yaml") {
+		t.Errorf("exit %d, stderr %q; want exit 1 naming nothere.yaml", code, stderr)
+	}
+	if names := dirNames(t, cwd); len(names) != 0 {
+		t.Errorf("a missing theme file still wrote %v", names)
+	}
+}
+
+func TestImportCannotBeCombinedWithOtherModes(t *testing.T) {
+	cases := []struct {
+		flag string
+		set  func(*importOpts)
+	}{
+		{"-check", func(o *importOpts) { o.check = true }},
+		{"-dump", func(o *importOpts) { o.dump = true }},
+		{"-export", func(o *importOpts) { o.export = "tape" }},
+		{"-notes", func(o *importOpts) { o.notes = true }},
+		{"-install-skill", func(o *importOpts) { o.installSkill = true }},
+		{"-print-skill", func(o *importOpts) { o.printSkill = true }},
+	}
+	in := twoSlides(t, "quarterly.pptx")
+	for _, c := range cases {
+		t.Run(c.flag, func(t *testing.T) {
+			cwd := t.TempDir()
+			o := importOpts{paths: []string{in}}
+			c.set(&o)
+
+			code, stdout, stderr := runIn(t, cwd, o)
+
+			if code != 2 {
+				t.Errorf("exit %d, want 2", code)
+			}
+			if !strings.Contains(stderr, "-import") || !strings.Contains(stderr, c.flag) {
+				t.Errorf("stderr %q should say -import cannot be combined with %s", stderr, c.flag)
+			}
+			if stdout != "" {
+				t.Errorf("stdout %q, want nothing", stdout)
+			}
+			if names := dirNames(t, cwd); len(names) != 0 {
+				t.Errorf("a usage error still wrote %v", names)
+			}
+		})
+	}
+}
+
+func TestImportWantsExactlyOnePath(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	for name, paths := range map[string][]string{"none": nil, "two": {in, in}} {
+		t.Run(name, func(t *testing.T) {
+			cwd := t.TempDir()
+
+			code, stdout, stderr := runIn(t, cwd, importOpts{paths: paths})
+
+			if code != 2 {
+				t.Errorf("exit %d, want 2", code)
+			}
+			if !strings.Contains(stderr, "tuipresent -import deck.pptx") {
+				t.Errorf("stderr %q should show the usage", stderr)
+			}
+			if stdout != "" || len(dirNames(t, cwd)) != 0 {
+				t.Errorf("stdout %q, files %v; want nothing", stdout, dirNames(t, cwd))
+			}
+		})
+	}
+}
+
+func TestImportReportsAnInputItCannotConvert(t *testing.T) {
+	dir := t.TempDir()
+	notZip := filepath.Join(dir, "notes.pptx")
+	legacy := filepath.Join(dir, "old.ppt")
+	strict := filepath.Join(dir, "strict.pptx")
+	if err := os.WriteFile(notZip, []byte("just some text"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, append([]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}, make([]byte, 512)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sd := pptxtest.New()
+	sd.Strict = true
+	sd.AddSlide("obj").Title("Strict").Placeholder(pptxtest.PH{Idx: 1}, pptxtest.P("one"))
+	if err := sd.WriteFile(strict); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct{ name, path, want string }{
+		{"missing file", filepath.Join(dir, "nothere.pptx"), "no such file"},
+		{"not a zip", notZip, "not a zip archive"},
+		{"legacy .ppt", legacy, "legacy .ppt"},
+		{"strict OOXML", strict, "Strict OOXML is not supported; save as a regular .pptx"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cwd := t.TempDir()
+
+			code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{c.path}})
+
+			if code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
+			if !strings.Contains(stderr, c.want) {
+				t.Errorf("stderr %q, want it to contain %q", stderr, c.want)
+			}
+			if stdout != "" || len(dirNames(t, cwd)) != 0 {
+				t.Errorf("stdout %q, files %v; want nothing", stdout, dirNames(t, cwd))
+			}
+		})
+	}
+}
+
+func TestImportFailsOnAPresentationWithNoSlides(t *testing.T) {
+	in := filepath.Join(t.TempDir(), "empty.pptx")
+	if err := pptxtest.New().WriteFile(in); err != nil {
+		t.Fatal(err)
+	}
+	cwd := t.TempDir()
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}})
+
+	if code != 1 || !strings.Contains(stderr, "no slides to convert") {
+		t.Errorf("exit %d, stderr %q; want exit 1 and \"no slides to convert\"", code, stderr)
+	}
+	if stdout != "" || len(dirNames(t, cwd)) != 0 {
+		t.Errorf("stdout %q, files %v; want nothing", stdout, dirNames(t, cwd))
+	}
+}
+
+func TestImportForceReplacesASymlinkInsteadOfWritingThroughIt(t *testing.T) {
+	in := twoSlides(t, "quarterly.pptx")
+	cwd := t.TempDir()
+	target := filepath.Join(cwd, "precious.md")
+	if err := os.WriteFile(target, []byte("precious"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("precious.md", filepath.Join(cwd, "quarterly.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, stderr := runIn(t, cwd, importOpts{paths: []string{in}, force: true})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "precious" {
+		t.Errorf("the symlink's target now holds %q: the import wrote through it", b)
+	}
+	if d, err := deck.Load(filepath.Join(cwd, "quarterly.md")); err != nil || len(d.Slides) != 2 {
+		t.Errorf("quarterly.md is not the converted deck: %v", err)
+	}
 }
