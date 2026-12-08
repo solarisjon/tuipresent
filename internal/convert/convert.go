@@ -132,34 +132,24 @@ func (c *converter) warn(n int, format string, args ...any) {
 // slideChunk is the markdown of the slide at position n in the .pptx, ending
 // in a newline, and whether it carries speaker notes.
 func (c *converter) slideChunk(s pptx.Slide, n int) (string, bool) {
-	var blocks []string
+	if usesFallback(s) {
+		return c.fallbackChunk(s, n)
+	}
+	var w slideBlocks
 	if s.Layout == pptx.LayoutTitle || s.Layout == pptx.LayoutSectionHeader {
-		blocks = append(blocks, "<!-- jump_to_middle -->")
+		w.add("<!-- jump_to_middle -->")
 	}
 	for _, sh := range s.Shapes {
 		if sh.Kind == pptx.ShapeTitle || sh.Kind == pptx.ShapeCtrTitle {
-			blocks = append(blocks, c.titleBlock(sh, n)...)
+			w.add(c.titleBlock(sh, n)...)
 		}
 	}
 	cols := columnGroups(s)
-	resetPending := false
-	body := func(bs ...string) {
-		if len(bs) > 0 && resetPending {
-			blocks = append(blocks, "<!-- reset_layout -->")
-			resetPending = false
-		}
-		blocks = append(blocks, bs...)
-	}
+	body := w.body
 	for i, sh := range s.Shapes {
 		switch sh.Kind {
 		case pptx.ShapeSubTitle:
-			if len(sh.Paragraphs) == 1 && ansi.StringWidth(paragraphText(sh.Paragraphs[0])) <= maxLineCells {
-				body("<!-- subtitle: " + EscapeTitle(paragraphText(sh.Paragraphs[0])) + " -->")
-				break
-			}
-			for _, para := range sh.Paragraphs {
-				body(EscapeBody(paragraphText(para)))
-			}
+			body(subtitleBlocks(sh.Paragraphs)...)
 		case pptx.ShapePicture:
 			if line := c.pictureBlock(sh, n); line != "" {
 				body(line)
@@ -174,21 +164,62 @@ func (c *converter) slideChunk(s pptx.Slide, n int) (string, bool) {
 			if first, inColumns := cols.at(i); inColumns {
 				if first {
 					body(cols.blocks(s)...)
-					resetPending = true
+					w.resetPending = true
 				}
 				break
 			}
 			body(textBlocks(sh.Paragraphs)...)
 		}
 	}
+	return w.chunk(s)
+}
+
+// slideBlocks collects the markdown blocks of one slide, in order.
+type slideBlocks struct {
+	blocks []string
+	// resetPending is set once a column layout is written: the next body block
+	// is preceded by a reset_layout, and the slide's end is not.
+	resetPending bool
+}
+
+// add appends blocks that are not body content (the jump_to_middle directive,
+// the title).
+func (w *slideBlocks) add(bs ...string) { w.blocks = append(w.blocks, bs...) }
+
+// body appends body blocks. A column layout still open is reset first, but only
+// when there is something to follow it.
+func (w *slideBlocks) body(bs ...string) {
+	if len(bs) > 0 && w.resetPending {
+		w.blocks = append(w.blocks, "<!-- reset_layout -->")
+		w.resetPending = false
+	}
+	w.blocks = append(w.blocks, bs...)
+}
+
+// chunk finishes the slide with its speaker note, if it has one: the markdown,
+// ending in a newline, and whether the slide carries notes.
+func (w *slideBlocks) chunk(s pptx.Slide) (string, bool) {
 	var notes []string
 	for _, para := range s.Notes {
 		notes = append(notes, paragraphText(para))
 	}
 	if note := EscapeNote(strings.Join(notes, "\n\n")); note != "" {
-		blocks = append(blocks, "<!-- speaker_note:\n"+note+"\n-->")
+		w.add("<!-- speaker_note:\n" + note + "\n-->")
 	}
-	return strings.Join(blocks, "\n\n") + "\n", len(s.Notes) > 0
+	return strings.Join(w.blocks, "\n\n") + "\n", len(s.Notes) > 0
+}
+
+// subtitleBlocks writes a subtitle's paragraphs: the subtitle directive for one
+// paragraph that fits on a line, else a paragraph each.
+func subtitleBlocks(paras []pptx.Paragraph) []string {
+	if len(paras) == 1 && ansi.StringWidth(paragraphText(paras[0])) <= maxLineCells {
+		return []string{"<!-- subtitle: " + EscapeTitle(paragraphText(paras[0])) + " -->"}
+	}
+	var blocks []string
+	for _, para := range paras {
+		blocks = append(blocks, EscapeBody(paragraphText(para)))
+	}
+	return blocks
 }
 
 // titleBlock is the setext title of a slide, or nothing for an empty title, or
