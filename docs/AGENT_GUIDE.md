@@ -138,7 +138,7 @@ More body.
 - **Images** (§9): `![alt](path)` alone on a line, path relative to the deck; `![image:width:50%](path)` caps the width.
 - **Code** (§10): `+exec` in the info string makes a block runnable (`bash`, `sh`, `python`/`python3`/`py`; anything else shows an error as the output), in the deck's directory. `{1-3|5|all}` in the info string (`rust {1-3|5}`, combinable with `+exec`) steps through line groups: each group is one reveal step with the other lines dimmed, and the groups add steps like pauses. `{2-4}` alone is a static highlight (§10.5).
 - **Themes** (§18): twenty built-ins (table in section 6), palette overrides inline (`accent: "#ff6b35"`, quoted), or `path: themes/x.yaml` for a theme file with `extends:`.
-- **Flags** (§15.1): `-check`, `-dump`, `-w`, `-h`, `-exec` (verification); `-slide N`, `-transition KIND`, `-theme NAME`, `-background terminal|paint`, `-themes`, `-version` (print the version and exit; no deck needed), `-notes`, `-fade=false`, `-progress=false`, `-resume=false`, `-links auto|on|off`, `-watch=false`, `-mouse=false`, `-images auto|kitty|sixel|iterm2|blocks|off` (presenting); `-export tape|vhs|freeze` (record with VHS or export one image per slide with Freeze; with `-out PATH`, `-format`, `-dry-run`, `-dwell D`; see the sharing guide) (sharing: only when the user asks, and `-exec` there runs the deck's code). Setting up an agent: `-install-skill` (with `-agent claude,pi,codex,opencode,crush|all`, `-skill-dir project|user|DIR` and `-force`) writes the agent skill, and `-print-skill` prints its SKILL.md; neither needs a deck.
+- **Flags** (§15.1): `-check`, `-dump`, `-w`, `-h`, `-exec` (verification); `-slide N`, `-transition KIND`, `-theme NAME`, `-background terminal|paint`, `-themes`, `-version` (print the version and exit; no deck needed), `-notes`, `-fade=false`, `-progress=false`, `-resume=false`, `-links auto|on|off`, `-watch=false`, `-mouse=false`, `-images auto|kitty|sixel|iterm2|blocks|off` (presenting); `-export tape|vhs|freeze` (record with VHS or export one image per slide with Freeze; with `-out PATH`, `-format`, `-dry-run`, `-dwell D`; see the sharing guide) (sharing: only when the user asks, and `-exec` there runs the deck's code). Starting from a PowerPoint file: `-import deck.pptx` (with `-out DECK.md`, `-theme NAME`, `-force`, `-dry-run`, `-w`, `-h`; see below). Setting up an agent: `-install-skill` (with `-agent claude,pi,codex,opencode,crush|all`, `-skill-dir project|user|DIR` and `-force`) writes the agent skill, and `-print-skill` prints its SKILL.md; neither needs a deck.
 - **Front matter keys** (§2.4): `title`, `sub_title`, `author`, `date`, `theme`, `transition`, `fade`, `progress`, `title_style`, `title_size`. Schema: [frontmatter.schema.json](agent/frontmatter.schema.json).
 
 ---
@@ -146,6 +146,29 @@ More body.
 ### Sharing the finished deck
 
 If the user wants a recording or images, do not run `vhs` or `freeze` yourself unless asked. `tuipresent -export tape deck.md` prints a VHS tape and `tuipresent -export freeze -dry-run -out slides deck.md` prints the Freeze commands; neither needs the tools or executes deck code. Real runs need `vhs` or `freeze` installed (the tool prints an install hint if not), and `-exec` with `-export` runs the deck's code: only with the user's approval. Freeze has no PDF output; PNGs combine with `magick slides/slide-*.png deck.pdf`. Details: [docs/guide/sharing.md](guide/sharing.md).
+
+### Starting from a PowerPoint file
+
+If the user already has a `.pptx`, convert it instead of retyping it:
+
+```sh
+tuipresent -import talk.pptx                 # writes talk.md and talk_assets/ in the current directory
+tuipresent -import talk.pptx -out deck.md    # another output path (images go to deck_assets/)
+tuipresent -import talk.pptx -dry-run        # print what would be written, touch nothing
+```
+
+stdout is one line such as `wrote talk.md: 8 slides, 3 warnings, 2 images (talk_assets/)`; stderr has one `slide N: message` line per warning. Exit `0` is success (warnings allowed), `1` means the file could not be converted or the produced deck failed the import's own check (the deck is still written, with an `internal error` line), `2` is a usage error.
+
+What you get is an ordinary deck, so continue at step 4: run section 2 on it, read the dump, fix what overflows. Know what the converter does and does not do:
+
+- It keeps titles, subtitles, bullet and numbered lists, tables, pictures and speaker notes. It drops fonts, colors, shapes, animations and transitions, skips charts, SmartArt, OLE objects and hidden slides with a warning, and does not carry over picture alt text. The first slide is an ordinary slide: no `title:` or `author:` is written, so there is no generated cover.
+- Slides that use PowerPoint's title and content placeholders go through a plain mapping. Slides made of loose text boxes go through a layout-guessing layer that is experimental and was tuned on one deck; where it cannot decide it writes plain paragraphs and warns. Read those slides in the dump and fix them by hand.
+- `N` in a conversion warning is the slide's position in the `.pptx` (hidden slides count), not necessarily in the deck. `-check` on the result gives positions in the deck.
+- Text is escaped so it shows as typed: you will see entities such as `&#42;` and `&lt;`. Keep them.
+- Without `-force`, an existing output file or assets directory is an error. Do not add `-force` over a deck the user has edited by hand; import to another path with `-out`.
+- Legacy `.ppt`, Strict OOXML and password-protected files are refused; ask the user to save a regular `.pptx`.
+
+At handoff, list what the converter skipped or could not place, from the warnings. Details: [docs/guide/sharing.md](guide/sharing.md#converting-from-powerpoint).
 
 ## 4. Layout budget
 
