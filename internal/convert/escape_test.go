@@ -26,7 +26,6 @@ func TestEscapeBodyOtherMarkupCharactersBecomeEntities(t *testing.T) {
 		{"backtick", "run `ls` now", "run &#96;ls&#96; now"},
 		{"tilde", "~~gone~~", "&#126;&#126;gone&#126;&#126;"},
 		{"brackets", "[x]: y", "&#91;x&#93;: y"},
-		{"backslash", `C:\temp`, "C:&#92;temp"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -214,6 +213,94 @@ func TestEscapeLeavesOrdinaryTextAlone(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := EscapeBody(tt.in); got != tt.want {
 				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Found by the fuzz oracle (spec 5.7 does not list it): a line starting with
+// ": " after a paragraph is a definition list in glamour, which swallows the
+// colon and restyles the paragraph above as its term.
+func TestEscapeBodyEscapesDefinitionColon(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"definition", ": meaning", "&#58; meaning"},
+		{"tab", ":\tmeaning", "&#58;\tmeaning"},
+		{"no space", ":colon", ":colon"},
+		{"colon inside", "note: this", "note: this"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Found by the fuzz oracle (spec 5.7 says &#92;): glamour decodes entities and
+// then strips the backslash from any decoded "\" plus punctuation, so an
+// entity backslash before "*" would vanish. A doubled backslash is read as
+// one literal backslash by both layers.
+func TestEscapeBodyDoublesBackslash(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"path", `C:\temp`, `C:\\temp`},
+		{"before markup", `\*`, `\\&#42;`},
+		{"unc path", `\\server\share`, `\\\\server\\share`},
+		{"at end", `a\`, `a\\`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Found by the fuzz oracle. GFM links bare URLs, "www." addresses and emails
+// on its own, and glamour then goes wrong: an address whose percent escape is
+// invalid ("http://x.com/100%") vanishes from the slide, and in a table cell
+// a link is drawn as "text[1]" with a "[1]: ..." row added under the table.
+// So the starts of all three are neutralised, in body text and in cells.
+func TestEscapeNeutralisesAutolinks(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"https", "https://example.com/a", "https&#58;//example.com/a"},
+		{"http in text", "see http://x.y now", "see http&#58;//x.y now"},
+		{"ftp", "ftp://x.y", "ftp&#58;//x.y"},
+		{"invalid percent escape", "http://x.com/100%", "http&#58;//x.com/100%"},
+		{"www", "www.example.com", "www&#46;example.com"},
+		{"email", "jon@example.com", "jon&#64;example.com"},
+		{"time", "at 10:30, ratio 3:1", "at 10:30, ratio 3:1"},
+		{"handle", "ask @jon", "ask @jon"},
+		{"dots", "e.g. a.b", "e.g. a.b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeBody(tt.in); got != tt.want {
+				t.Errorf("EscapeBody(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+			if got := EscapeCell(tt.in); got != tt.want {
+				t.Errorf("EscapeCell(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// Found by the fuzz oracle (corpus 8ca39dc44ac27474): a table row is one line,
+// so a "++" in one cell pairs with a "++" in the next and both vanish. A cell
+// cannot see its neighbours, so every doubled "==" or "++" in a cell is
+// escaped, not only pairs.
+func TestEscapeCellEscapesEveryDoubledMarkDelimiter(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"plus", "0++0", "0&#43;&#43;0"},
+		{"C++", "C++", "C&#43;&#43;"},
+		{"equals", "a == b", "a &#61;&#61; b"},
+		{"single signs", "a=b and 1+1", "a=b and 1+1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeCell(tt.in); got != tt.want {
+				t.Errorf("EscapeCell(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}

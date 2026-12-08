@@ -6,8 +6,10 @@ import (
 	"unicode"
 )
 
-// bodyEntities maps each character that must not reach markdown as itself to
-// the entity that renders as that character.
+// bodyEntities maps each character that must never reach markdown as itself
+// to its replacement: a character reference that renders as that character,
+// except the backslash, which is doubled (glamour strips the backslash from a
+// decoded "\*", so an entity for it would not survive).
 var bodyEntities = map[rune]string{
 	'&':  "&amp;",
 	'<':  "&lt;",
@@ -17,7 +19,7 @@ var bodyEntities = map[rune]string{
 	'~':  "&#126;",
 	'[':  "&#91;",
 	']':  "&#93;",
-	'\\': "&#92;",
+	'\\': `\\`,
 }
 
 // EscapeBody makes s safe as one markdown paragraph or list item, as if it
@@ -28,14 +30,29 @@ func EscapeBody(s string) string { return escapeMarkdown(s, false) }
 // escapes the pipe that would end the cell.
 func EscapeCell(s string) string { return escapeMarkdown(s, true) }
 
+// escapeMarkdown is the one implementation behind EscapeBody and EscapeCell.
 func escapeMarkdown(s string, cell bool) string {
 	rs := []rune(flatten(s))
-	marks := markDelimiters(rs)
-	start := lineStartMarker(rs)
+	// A body line holds one text, so a doubled delimiter needs a partner in
+	// it; a table row holds other cells, so any doubled delimiter might pair.
+	minRuns := 2
+	if cell {
+		minRuns = 1
+	}
+	numeric := markDelimiters(rs, minRuns) // the runes to write as numeric entities
+	if i := lineStartMarker(rs); i >= 0 {
+		numeric[i] = true
+	}
+	autolinkStarts(rs, numeric)
+	if cell {
+		for i, r := range rs {
+			numeric[i] = numeric[i] || r == '|' // a pipe would end the cell
+		}
+	}
 	var sb strings.Builder
 	for i, r := range rs {
 		switch {
-		case marks[i], i == start, cell && r == '|':
+		case numeric[i]:
 			sb.WriteString(fmt.Sprintf("&#%d;", r))
 		case r == '_' && !(i > 0 && i+1 < len(rs) && isWordRune(rs[i-1]) && isWordRune(rs[i+1])):
 			sb.WriteString("&#95;")
@@ -52,8 +69,8 @@ func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) 
 
 // markDelimiters flags the runes of s that are doubled "==" or "++" runs which
 // could pair into tuipresent's ==highlight== and ++underline++ marks: a run of
-// two or more of the same character, when s holds at least two such runs.
-func markDelimiters(rs []rune) []bool {
+// two or more of the same character, when s holds at least minRuns such runs.
+func markDelimiters(rs []rune, minRuns int) []bool {
 	flags := make([]bool, len(rs))
 	for _, c := range "=+" {
 		var runs [][2]int
@@ -67,7 +84,7 @@ func markDelimiters(rs []rune) []bool {
 			}
 			i = max(j, i+1)
 		}
-		if len(runs) < 2 {
+		if len(runs) < minRuns {
 			continue
 		}
 		for _, run := range runs {
@@ -84,7 +101,8 @@ func markDelimiters(rs []rune) []bool {
 // definition) and so must be escaped, or -1 when the line is plain prose.
 // Each marker only counts when markdown would see it: a space, a tab or the
 // end of the line follows, so "#1", "-5" and "3.14" are left alone.
-// Characters that are always escaped (* _ > ` ~ <) are not looked at here.
+// Characters that are escaped wherever they stand (* > ` ~ <) are not looked
+// at here.
 func lineStartMarker(rs []rune) int {
 	if len(rs) == 0 {
 		return -1
@@ -107,6 +125,10 @@ func lineStartMarker(rs []rune) int {
 		if blankAt(1) {
 			return 0
 		}
+	case r == ':':
+		if blankAt(1) && len(rs) > 1 {
+			return 0
+		}
 	case r >= '0' && r <= '9':
 		j := 0
 		for j < len(rs) && rs[j] >= '0' && rs[j] <= '9' {
@@ -126,4 +148,20 @@ var lineBreaks = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 // character, so nothing is indented (four spaces would make a code block).
 func flatten(s string) string {
 	return strings.TrimLeft(lineBreaks.Replace(s), " \t")
+}
+
+// autolinkStarts flags the characters that let GFM link text on its own: the
+// ":" of a scheme before "//", the "." of "www.", and the "@" of an email.
+// Writing one as an entity leaves the text as it was and the link unmade.
+func autolinkStarts(rs []rune, numeric []bool) {
+	for i, r := range rs {
+		switch {
+		case r == ':' && i+2 < len(rs) && rs[i+1] == '/' && rs[i+2] == '/':
+			numeric[i] = true
+		case r == '.' && i >= 3 && string(rs[i-3:i]) == "www":
+			numeric[i] = true
+		case r == '@' && i > 0 && rs[i-1] != ' ' && rs[i-1] != '\t':
+			numeric[i] = true
+		}
+	}
 }
