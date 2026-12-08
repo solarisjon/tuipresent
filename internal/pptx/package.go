@@ -2,7 +2,11 @@ package pptx
 
 import (
 	"archive/zip"
+	"bytes"
+	"errors"
+	"fmt"
 	"io"
+	"os"
 	"path"
 	"strings"
 )
@@ -10,36 +14,92 @@ import (
 // pkg is an open .pptx zip package. Parts are looked up by exact name in a map
 // built once; zip entry names are never used as file system paths.
 type pkg struct {
-	zr    *zip.ReadCloser
-	files map[string]*zip.File
+	file   *os.File
+	files  map[string]*zip.File
+	budget *budget
 }
 
-func openPackage(filename string) (*pkg, error) {
-	zr, err := zip.OpenReader(filename)
+// budget counts the bytes read from a package, against MaxTotalRead.
+type budget struct{ used int64 }
+
+// oleSignature starts every OLE compound file: a legacy .ppt, or an
+// encrypted .pptx.
+var oleSignature = []byte{0xD0, 0xCF, 0x11, 0xE0}
+
+func openPackage(filename string, b *budget) (*pkg, error) {
+	f, err := os.Open(filename)
 	if err != nil {
 		return nil, err
 	}
-	k := &pkg{zr: zr, files: map[string]*zip.File{}}
-	for _, f := range zr.File {
-		k.files[f.Name] = f
+	k, err := newPackage(f)
+	if k != nil {
+		k.budget = b
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
 	}
 	return k, nil
 }
 
-func (k *pkg) close() { k.zr.Close() }
+func newPackage(f *os.File) (*pkg, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	head := make([]byte, len(oleSignature))
+	if _, err := io.ReadFull(f, head); err == nil && bytes.Equal(head, oleSignature) {
+		return nil, ErrLegacyPPT
+	}
+	zr, err := zip.NewReader(f, st.Size())
+	if errors.Is(err, zip.ErrFormat) {
+		return nil, ErrNotZip
+	}
+	// ErrInsecurePath (only under GODEBUG=zipinsecurepath=0) comes with a
+	// usable reader. Entry names are only map keys here, never paths.
+	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
+		return nil, err
+	}
+	if len(zr.File) > MaxEntries {
+		return nil, fmt.Errorf("%w: the archive has %d entries, the limit is %d", ErrLimit, len(zr.File), MaxEntries)
+	}
+	k := &pkg{file: f, files: map[string]*zip.File{}}
+	for _, zf := range zr.File {
+		k.files[zf.Name] = zf
+	}
+	return k, nil
+}
 
-// part returns the bytes of the named part.
+func (k *pkg) close() { k.file.Close() }
+
+// part returns the bytes of an XML part.
 func (k *pkg) part(name string) ([]byte, error) {
+	return k.read(name, MaxXMLPartSize, "an XML part")
+}
+
+// read returns the bytes of the named part. The size the zip header declares
+// is checked against limit and against what is left of the total budget before
+// anything is decompressed; archive/zip then refuses to deliver more than it
+// declared.
+func (k *pkg) read(name string, limit int64, what string) ([]byte, error) {
 	f, ok := k.files[name]
 	if !ok {
 		return nil, &missingPartError{name}
+	}
+	if f.UncompressedSize64 > uint64(limit) {
+		return nil, fmt.Errorf("%w: %s declares %d bytes, the limit for %s is %d", ErrLimit, name, f.UncompressedSize64, what, limit)
+	}
+	if left := MaxTotalRead - k.budget.used; int64(f.UncompressedSize64) > left {
+		return nil, fmt.Errorf("%w: reading %s (%d bytes) would pass the total of %d bytes", ErrLimit, name, f.UncompressedSize64, MaxTotalRead)
 	}
 	rc, err := f.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	data, err := io.ReadAll(rc)
+	k.budget.used += int64(len(data))
+	return data, err
 }
 
 // xml returns the parsed XML of the named part.
@@ -53,7 +113,9 @@ func (k *pkg) xml(name string) (*node, error) {
 
 type missingPartError struct{ name string }
 
-func (e *missingPartError) Error() string { return "missing part " + e.name }
+func (e *missingPartError) Error() string { return ErrBadPackage.Error() + ": missing part " + e.name }
+
+func (e *missingPartError) Unwrap() error { return ErrBadPackage }
 
 // relationship is one entry of a .rels part.
 type relationship struct {
@@ -77,7 +139,8 @@ func relsName(part string) string {
 func (k *pkg) rels(part string) ([]relationship, error) {
 	root, err := k.xml(relsName(part))
 	if err != nil {
-		if _, ok := err.(*missingPartError); ok {
+		var missing *missingPartError
+		if errors.As(err, &missing) {
 			return nil, nil
 		}
 		return nil, err
@@ -95,10 +158,16 @@ func (k *pkg) rels(part string) ([]relationship, error) {
 }
 
 // resolve turns a relationship target into a part name, relative to the part
-// that owns the relationship.
-func resolve(owner, target string) string {
-	if strings.HasPrefix(target, "/") {
-		return strings.TrimPrefix(path.Clean(target), "/")
+// that owns the relationship. A target that climbs out of the package root is
+// an error; the name it would produce is never looked up.
+func resolve(owner, target string) (string, error) {
+	t := strings.ReplaceAll(target, `\`, "/")
+	if strings.HasPrefix(t, "/") {
+		return strings.TrimPrefix(path.Clean(t), "/"), nil
 	}
-	return path.Join(path.Dir(owner), target)
+	name := path.Join(path.Dir(owner), t)
+	if name == ".." || strings.HasPrefix(name, "../") {
+		return "", fmt.Errorf("%w: relationship target %q of %s escapes the package", ErrBadPackage, target, owner)
+	}
+	return name, nil
 }

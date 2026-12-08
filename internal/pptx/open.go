@@ -10,7 +10,7 @@ const emuPerPoint = 12700
 
 // Open reads the .pptx file at path.
 func Open(filename string) (*Presentation, error) {
-	k, err := openPackage(filename)
+	k, err := openPackage(filename, &budget{})
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,11 @@ func Open(filename string) (*Presentation, error) {
 		if !ok || !r.is("slide") {
 			return nil, fmt.Errorf("slide list entry %q has no slide relationship", id.relAttr("id"))
 		}
-		s, err := readSlide(k, resolve(main, r.target))
+		slidePart, err := resolve(main, r.target)
+		if err != nil {
+			return nil, err
+		}
+		s, err := readSlide(k, slidePart)
 		if err != nil {
 			return nil, err
 		}
@@ -55,7 +59,7 @@ func (k *pkg) mainPart() (string, error) {
 	}
 	for _, r := range rels {
 		if r.is("officeDocument") {
-			return resolve("", r.target), nil
+			return resolve("", r.target)
 		}
 	}
 	return "", fmt.Errorf("not a PowerPoint file: no presentation part")
@@ -84,7 +88,11 @@ func readSlide(k *pkg, name string) (Slide, error) {
 	}
 	for _, r := range rels {
 		if r.is("notesSlide") && !r.external {
-			if s.Notes, err = readNotes(k, resolve(name, r.target)); err != nil {
+			notesPart, err := resolve(name, r.target)
+			if err != nil {
+				return Slide{}, err
+			}
+			if s.Notes, err = readNotes(k, notesPart); err != nil {
 				return Slide{}, err
 			}
 		}

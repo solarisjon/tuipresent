@@ -72,7 +72,11 @@ func (d *Deck) parts() map[string][]byte {
 	hasNotes := false
 	for i, s := range d.slides {
 		rid := fmt.Sprintf("rId%d", 10+i*3) // deliberately not sequential
-		presRels = append(presRels, rel{rid, "slide", fmt.Sprintf("slides/slide%d.xml", s.file), false})
+		target := fmt.Sprintf("slides/slide%d.xml", s.file)
+		if s.target != "" {
+			target = s.target
+		}
+		presRels = append(presRels, rel{rid, "slide", target, false})
 		fmt.Fprintf(&ids, `<p:sldId id="%d" r:id="%s"/>`, 256+i, rid)
 		body, srels := s.xml(d)
 		if s.hasNotes {

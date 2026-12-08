@@ -21,9 +21,11 @@ package pptxtest
 import (
 	"archive/zip"
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,6 +45,11 @@ type Deck struct {
 	// (12192000 x 6858000); WithSlideSize or direct assignment changes it.
 	Width, Height int64
 
+	// Strict writes the package with Strict OOXML namespaces and relationship
+	// types (http://purl.oclc.org/ooxml/...) instead of the Transitional ones
+	// PowerPoint writes by default.
+	Strict bool
+
 	// Master holds the text styles of the one slide master. New fills in
 	// PowerPoint's usual defaults (44 pt titles without bullets, bulleted body
 	// text from 28 pt down); a test replaces a field to change what slides
@@ -51,6 +58,32 @@ type Deck struct {
 
 	layouts []*Layout
 	slides  []*Slide
+	raw     []rawEntry
+}
+
+type rawEntry struct {
+	header *zip.FileHeader // nil: a normal deflated entry named name
+	name   string
+	data   []byte
+}
+
+// RawEntry adds a zip entry with exactly this name and content, deflated like
+// the others. If the package already has a part of that name, the raw entry
+// replaces it, so a test can swap in a broken slide or a hand-written
+// [Content_Types].xml. A name ending in "/" makes a directory entry. Names are
+// not checked: "../x", a backslash name and "/abs" are all allowed, which is the
+// point. Raw entries are written after the generated parts, in the order added.
+func (d *Deck) RawEntry(name string, data []byte) {
+	d.raw = append(d.raw, rawEntry{name: name, data: data})
+}
+
+// RawEntryHeader adds an entry through zip.Writer.CreateRaw: the header (name,
+// method, CRC32, CompressedSize64 and UncompressedSize64) is written exactly
+// as given and data is written as is, neither compressed nor checked. A test
+// uses it to declare a huge UncompressedSize64 for a few bytes of data. It
+// replaces a generated part of the same name, like RawEntry.
+func (d *Deck) RawEntryHeader(h zip.FileHeader, data []byte) {
+	d.raw = append(d.raw, rawEntry{header: &h, name: h.Name, data: data})
 }
 
 // Option configures New.
@@ -112,6 +145,7 @@ type Slide struct {
 	hasNotes  bool
 	notesFile int
 	hidden    bool
+	target    string // verbatim relationship target from presentation.xml, if set
 }
 
 // AddSlide appends a slide that uses the layout of the given type. Slides are
@@ -152,6 +186,15 @@ func (s *Slide) NotesFile(n int) *Slide {
 	return s
 }
 
+// PartTarget sets the Target attribute of the relationship from
+// ppt/presentation.xml to this slide, verbatim and unvalidated. The slide part
+// itself is still written under its own file name. Use it to write hostile or
+// odd targets such as "../../evil.xml".
+func (s *Slide) PartTarget(target string) *Slide {
+	s.target = target
+	return s
+}
+
 // Hide marks the slide hidden (show="0").
 func (s *Slide) Hide() *Slide {
 	s.hidden = true
@@ -161,6 +204,14 @@ func (s *Slide) Hide() *Slide {
 // Bytes returns the .pptx package as zip bytes.
 func (d *Deck) Bytes() []byte {
 	parts := d.parts()
+	if d.Strict {
+		for n, data := range parts {
+			parts[n] = strictify(data)
+		}
+	}
+	for _, r := range d.raw {
+		delete(parts, r.name)
+	}
 	names := make([]string, 0, len(parts))
 	for n := range parts {
 		names = append(names, n)
@@ -180,10 +231,39 @@ func (d *Deck) Bytes() []byte {
 			panic(err)
 		}
 	}
+	for _, r := range d.raw {
+		var w io.Writer
+		var err error
+		if r.header != nil {
+			w, err = zw.CreateRaw(r.header)
+		} else {
+			fh := &zip.FileHeader{Name: r.name, Method: zip.Deflate, Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)}
+			fh.SetMode(0o644)
+			w, err = zw.CreateHeader(fh)
+		}
+		if err != nil {
+			panic(err)
+		}
+		if _, err := w.Write(r.data); err != nil {
+			panic(err)
+		}
+	}
 	if err := zw.Close(); err != nil {
 		panic(err)
 	}
 	return buf.Bytes()
+}
+
+// strictify rewrites the Transitional namespace and relationship URLs of a part
+// into their Strict counterparts. The package-level relationships namespace
+// (.../package/2006/relationships) is the same in both and is left alone.
+func strictify(data []byte) []byte {
+	r := strings.NewReplacer(
+		"http://schemas.openxmlformats.org/drawingml/2006/main", "http://purl.oclc.org/ooxml/drawingml/main",
+		"http://schemas.openxmlformats.org/presentationml/2006/main", "http://purl.oclc.org/ooxml/presentationml/main",
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships", "http://purl.oclc.org/ooxml/officeDocument/relationships",
+	)
+	return []byte(r.Replace(string(data)))
 }
 
 // Write writes the package to deck.pptx in t.TempDir() and returns its path.

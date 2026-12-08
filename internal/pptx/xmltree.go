@@ -38,11 +38,17 @@ func (n *node) alternative() []*node {
 	return nil
 }
 
+// nsStrictPrefix starts every Strict OOXML namespace. Matching elements by
+// their Transitional namespace would find nothing in such a file and make it
+// look like an empty deck, so a Strict part is refused instead.
+const nsStrictPrefix = "http://purl.oclc.org/ooxml/"
+
 // parseXML builds the element tree of an XML part.
 func parseXML(data []byte) (*node, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var root *node
 	var stack []*node
+	elements := 0
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -53,6 +59,9 @@ func parseXML(data []byte) (*node, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if elements++; elements > MaxXMLElements {
+				return nil, fmt.Errorf("%w: an XML part has more than %d elements", ErrLimit, MaxXMLElements)
+			}
 			n := &node{space: t.Name.Space, local: t.Name.Local, attrs: t.Attr}
 			if len(stack) == 0 {
 				root = n
@@ -77,6 +86,9 @@ func parseXML(data []byte) (*node, error) {
 	}
 	if root == nil {
 		return nil, fmt.Errorf("malformed XML: no root element")
+	}
+	if strings.HasPrefix(root.space, nsStrictPrefix) {
+		return nil, ErrStrict
 	}
 	return root, nil
 }
