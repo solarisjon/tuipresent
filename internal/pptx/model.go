@@ -93,6 +93,13 @@ const (
 	// ShapeObject is a generic content placeholder: a p:ph with no type, or
 	// type="obj". It usually holds the bulleted body text of a slide.
 	ShapeObject
+	// ShapeDecoration is a shape that is not a placeholder and has no text
+	// body: the filled rectangle behind a card, the small square beside a
+	// bullet line. Only its Frame, Geometry and Filled are read.
+	ShapeDecoration
+	// ShapeConnector is a connector or line (p:cxnSp). Only its Frame and
+	// Geometry are read.
+	ShapeConnector
 )
 
 // Shape is one object on a slide. The model holds text placeholders and text
@@ -116,6 +123,12 @@ type Shape struct {
 	Picture *Picture
 	// Table is set for a ShapeTable.
 	Table *Table
+	// Geometry is the preset geometry (a:prstGeom prst, such as "rect" or
+	// "line") of a ShapeDecoration or ShapeConnector; empty if it has none.
+	Geometry string
+	// Filled is set for a ShapeDecoration with a solid, gradient, pattern or
+	// picture fill. A shape with no fill element, or noFill, is not filled.
+	Filled bool
 	// SkipReason is set for a ShapeSkipped: "chart", "SmartArt", "OLE object"
 	// or "graphic frame" for anything else.
 	SkipReason string

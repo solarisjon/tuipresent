@@ -1024,25 +1024,3 @@ func TestListLevelsAreKeptAndClampedToZeroThroughEight(t *testing.T) {
 		t.Errorf("levels = %v, want %v", got, want)
 	}
 }
-
-func TestShapesWithoutATextBodyAreNotInTheModel(t *testing.T) {
-	d := pptxtest.New()
-	d.AddSlide("titleOnly").
-		Title("Only the title").
-		Add(
-			// a filled rectangle with no text body, and a connector
-			pptxtest.Raw(`<p:sp><p:nvSpPr><p:cNvPr id="40" name="Rectangle 39"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`+
-				`<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`+
-				`<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr></p:sp>`),
-			pptxtest.Raw(`<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="41" name="Straight Connector 40"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>`+
-				`<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="0"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom></p:spPr></p:cxnSp>`))
-
-	p, err := pptx.Open(d.Write(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if n := len(p.Slides[0].Shapes); n != 1 || p.Slides[0].Shapes[0].Kind != pptx.ShapeTitle {
-		t.Errorf("shapes = %+v, want only the title", p.Slides[0].Shapes)
-	}
-}

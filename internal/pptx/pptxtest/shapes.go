@@ -465,3 +465,35 @@ func (s *Slide) Placeholder(ph PH, ps ...Paragraph) *Slide {
 func (s *Slide) Title(text string) *Slide {
 	return s.Placeholder(PH{Type: "title"}, P(text))
 }
+
+// Rect returns a rectangle with no text at the given frame, filled with a
+// solid color or, when filled is false, with no fill.
+func Rect(frame Frame, filled bool) Shape { return rect{frame: frame, filled: filled} }
+
+type rect struct {
+	frame  Frame
+	filled bool
+}
+
+func (r rect) xml(c *slideCtx) string {
+	id := c.nextID()
+	fill := `<a:noFill/>`
+	if r.filled {
+		fill = `<a:solidFill><a:srgbClr val="1F2937"/></a:solidFill>`
+	}
+	return fmt.Sprintf(`<p:sp><p:nvSpPr><p:cNvPr id="%d" name="Rectangle %d"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`+
+		`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>%s</p:spPr></p:sp>`,
+		id, id, r.frame.X, r.frame.Y, r.frame.W, r.frame.H, fill)
+}
+
+// Connector returns a straight connector (p:cxnSp, a line) at the given frame.
+func Connector(frame Frame) Shape { return connector{frame: frame} }
+
+type connector struct{ frame Frame }
+
+func (n connector) xml(c *slideCtx) string {
+	id := c.nextID()
+	return fmt.Sprintf(`<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="%d" name="Connector %d"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>`+
+		`<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="line"><a:avLst/></a:prstGeom></p:spPr></p:cxnSp>`,
+		id, id, n.frame.X, n.frame.Y, n.frame.W, n.frame.H)
+}

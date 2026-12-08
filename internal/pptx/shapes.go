@@ -49,6 +49,8 @@ func (sr *slideReader) walk(parent *node) error {
 		switch k.local {
 		case "sp":
 			sr.readSp(k)
+		case "cxnSp":
+			sr.readOutline(k, ShapeConnector)
 		case "pic":
 			if err := sr.readPic(k); err != nil {
 				return err
@@ -76,6 +78,10 @@ func (sr *slideReader) walk(parent *node) error {
 
 func (sr *slideReader) readSp(sp *node) {
 	ph := placeholderOf(sp)
+	if ph == nil && sp.child("txBody") == nil {
+		sr.readOutline(sp, ShapeDecoration)
+		return
+	}
 	kind, ok := shapeKind(sp, ph)
 	if !ok {
 		return
@@ -86,6 +92,21 @@ func (sr *slideReader) readSp(sp *node) {
 		Paragraphs:  readParagraphs(sp.child("txBody"), sr.rels, sr.inh.chain(sp, ph)),
 	}
 	shape.Frame, shape.HasFrame = sr.frameOf(sp.child("spPr").child("xfrm"))
+	sr.shapes = append(sr.shapes, shape)
+}
+
+// readOutline reads a shape that has no text: its frame, preset geometry and,
+// for a decoration, whether it has an explicit fill. A fill that only a
+// p:style reference supplies is not seen.
+func (sr *slideReader) readOutline(sp *node, kind ShapeKind) {
+	spPr := sp.child("spPr")
+	shape := Shape{Kind: kind, Geometry: spPr.child("prstGeom").attr("prst")}
+	shape.Frame, shape.HasFrame = sr.frameOf(spPr.child("xfrm"))
+	if kind == ShapeDecoration {
+		for _, f := range []string{"solidFill", "gradFill", "pattFill", "blipFill"} {
+			shape.Filled = shape.Filled || spPr.child(f) != nil
+		}
+	}
 	sr.shapes = append(sr.shapes, shape)
 }
 
