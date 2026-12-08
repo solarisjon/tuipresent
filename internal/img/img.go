@@ -39,7 +39,7 @@ func ParseMode(s string) (Mode, error) {
 }
 
 // Detect picks the best image protocol the terminal is known to support:
-// kitty graphics (Ghostty, kitty), the iTerm2 inline-image protocol (iTerm2,
+// kitty graphics (Ghostty, kitty, Rex), the iTerm2 inline-image protocol (iTerm2,
 // WezTerm), sixel (foot), or half-blocks. It is conservative: anything
 // unrecognised, and anything inside tmux or screen (which swallow the
 // escape sequences), gets half-blocks.
@@ -50,7 +50,7 @@ func Detect(getenv func(string) string) Mode {
 	}
 	tp := strings.ToLower(getenv("TERM_PROGRAM"))
 	switch {
-	case tp == "ghostty" || tp == "kitty" || strings.Contains(term, "kitty") || strings.Contains(term, "ghostty") ||
+	case tp == "ghostty" || tp == "kitty" || tp == "rex" || strings.Contains(term, "kitty") || strings.Contains(term, "ghostty") ||
 		getenv("KITTY_WINDOW_ID") != "" || getenv("GHOSTTY_RESOURCES_DIR") != "":
 		return Kitty
 	case tp == "wezterm" || tp == "iterm.app" || strings.EqualFold(getenv("LC_TERMINAL"), "iTerm2") ||

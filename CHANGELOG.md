@@ -4,6 +4,15 @@ All notable changes to tuipresent are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Rex support. [Rex](https://www.superlogical.com/rex) (built on libghostty) is detected by `TERM_PROGRAM=rex` and treated as a capable terminal: inline images use kitty graphics instead of half-blocks, and curly underlines (`title_style: curly`, `.curly`) are drawn. Big titles stay block letters, since Rex ignores kitty text sizing.
+- Rex status (OSC 7501). In Rex, the tab progress is reported as a status record (`Slide 6 of 19: Title`, with the deck's progress) instead of OSC 9;4, which Rex ignores. It follows `-progress` and `progress:` and is cleared on exit.
+- Rex resume (OSC 7577), with `-resume=false` to turn it off. The presenter reports `tuipresent -slide N DECK` and the flags it was started with whenever the slide changes, so a restarted Rex reopens the deck on the same slide, given a `resume.trust` rule (see the reference, Terminal integration). A user quit clears the record; `SIGHUP` and `SIGTERM` do not. The terminal's token is removed from the environment at startup, so `+exec` blocks and the export tools do not inherit it.
+- `-install-skill -agent LIST` installs the skill for Claude Code, pi, Codex, OpenCode and Crush: a comma-separated list of `claude`, `pi`, `codex`, `opencode`, `crush`, or `all` (default `claude`, as before). Claude Code gets `.claude/skills/tuipresent-deck`; the other four read the shared Agent Skills location, `.agents/skills/tuipresent-deck`, and share one copy. It works for `-skill-dir project` and `user`, writes nothing unless every directory can be written, and prints a per-agent next step. Discovery was checked against the real agents.
+- `-skill-dir DIR` now warns when DIR is not named `tuipresent-deck`. Naming a skills directory such as `~/.claude/skills` put `SKILL.md` directly inside it, where Crush rejects it (`name must match directory`) and Claude Code does not look.
+- Flags may now come after the deck path: `tuipresent deck.md -theme nord`. A bare `--` ends the flags.
+
 ## [1.0.0-rc2] - 2026-11-25
 
 ### Added

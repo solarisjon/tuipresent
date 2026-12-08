@@ -241,6 +241,8 @@ func TestDetect(t *testing.T) {
 		want Mode
 	}{
 		{env("TERM_PROGRAM", "ghostty"), Kitty},
+		{env("TERM_PROGRAM", "rex", "TERM", "xterm-256color"), Kitty}, // Rex: libghostty, TERM is plain xterm-256color
+		{env("TERM_PROGRAM", "rex", "TERM", "tmux-256color", "TMUX", "/tmp/x"), Blocks},
 		{env("TERM", "xterm-kitty"), Kitty},
 		{env("KITTY_WINDOW_ID", "1"), Kitty},
 		{env("TERM_PROGRAM", "ghostty", "TMUX", "/tmp/x"), Blocks},

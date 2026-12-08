@@ -5,7 +5,7 @@ tuipresent turns a markdown file into a full-screen slide deck in your terminal.
 ## Highlights
 
 - **Plain markdown decks**: slides split on `<!-- end_slide -->`, setext titles drawn with a gradient, columns, centered statement slides.
-- **Terminal integration**: markdown links are clickable (OSC 8) where the terminal supports them, and the deck's progress shows in the terminal tab (OSC 9;4).
+- **Terminal integration**: markdown links are clickable (OSC 8) where the terminal supports them, the deck's progress shows in the terminal tab (OSC 9;4), and in [Rex](docs/guide/reference.md#terminal-integration) a restarted terminal reopens the deck on the slide it was on.
 - **Rich text**: inline markdown in titles, framed or curly-underlined titles with a subtitle, big titles (`title_size`, kitty text sizing or block letters), `==highlight==`, `~~strikethrough~~`, faint and underline variants, and themed GitHub-style callouts (`> [!WARNING]`).
 - **Motion**: five slide transitions (`slide`, `wipe`, `cover`, `dissolve`, `none`) and a per-cell fade for content revealed by `<!-- pause -->`.
 - **Themes**: twenty built-in themes (tokyonight, catppuccin, gruvbox, dracula, nord, rose-pine, solarized, kanagawa and more), inline color overrides, custom theme files, and optional background painting so a deck looks the same in any terminal.
@@ -47,16 +47,17 @@ Any truecolor terminal runs everything; the table shows what needs more. Rows ar
 | Feature | Needs | Falls back to |
 |---------|-------|---------------|
 | Colors, transitions, pause fades | truecolor | (required; set `COLORTERM=truecolor` if undetected) |
-| Images at full resolution | kitty graphics: kitty, Ghostty | truecolor half-blocks |
+| Images at full resolution | kitty graphics: kitty, Ghostty, Rex | truecolor half-blocks |
 | | iTerm2 inline images: iTerm2, WezTerm | truecolor half-blocks |
 | | sixel: foot (128 colors) | truecolor half-blocks |
 | Big titles (`title_size`) | kitty text sizing (OSC 66): kitty | block letters |
-| Curly title underline, `.curly` text | kitty, Ghostty, WezTerm, iTerm2 | the rule / a plain underline |
+| Curly title underline, `.curly` text | kitty, Ghostty, Rex, WezTerm, iTerm2 | the rule / a plain underline |
 | Clickable links | OSC 8: most modern terminals (not the Linux console or Terminal.app) | link text followed by its dimmed URL |
-| Deck progress in the tab | OSC 9;4: Ghostty, WezTerm, Windows Terminal, recent iTerm2 | nothing is drawn |
+| Deck progress in the tab | OSC 9;4: Ghostty, WezTerm, Windows Terminal, recent iTerm2; OSC 7501 status: Rex | nothing is drawn |
+| Reopen the deck on the same slide after a terminal restart | OSC 7577 resume: Rex, with a `resume.trust` rule ([setup](docs/guide/reference.md#terminal-integration)) | the deck is not resumed |
 | Notes view and presenter control | two terminals on the same machine | (no fallback; one terminal shows the slides only) |
 
-Image protocols and text sizing are never used inside tmux or screen (images become half-blocks). `-images`, `-links` and `-progress` force or disable each one, and `-dump` and `-check` never depend on the terminal. See [Presenting](docs/guide/presenting.md) for troubleshooting.
+Image protocols and text sizing are never used inside tmux or screen (images become half-blocks). `-images`, `-links`, `-progress` and `-resume` force or disable each one, and `-dump` and `-check` never depend on the terminal. See [Presenting](docs/guide/presenting.md) for troubleshooting.
 
 ## Known limitations
 
@@ -156,22 +157,36 @@ If you're asking a coding agent such as Claude Code to write a deck, point it at
 
 Exact syntax lives in [`docs/agent/LANGUAGE.md`](docs/agent/LANGUAGE.md).
 
-[`docs/agent-skill/SKILL.md`](docs/agent-skill/SKILL.md) is a condensed version packaged as a Claude Code skill (`tuipresent-deck`). It triggers when you ask for a presentation, slides or a deck, and covers installing the binary, the verify loop, themes, notes and export. The skill and its reference files are built into the binary, so you do not need a checkout:
+[`docs/agent-skill/SKILL.md`](docs/agent-skill/SKILL.md) is a condensed version packaged as an [Agent Skill](https://agentskills.io) (`tuipresent-deck`) for Claude Code, pi, Codex, OpenCode and Crush. It triggers when you ask for a presentation, slides or a deck, and covers installing the binary, the verify loop, themes, notes and export. The skill and its reference files are built into the binary, so you do not need a checkout:
 
 ```sh
-tuipresent -install-skill                    # ./.claude/skills/tuipresent-deck (this project)
-tuipresent -install-skill -skill-dir user    # ~/.claude/skills/tuipresent-deck (all projects)
-tuipresent -install-skill -skill-dir DIR     # DIR becomes the skill directory (other agent runtimes)
-tuipresent -print-skill > SKILL.md           # just the skill text, for runtimes that take one file
+tuipresent -install-skill                              # Claude Code, in this project
+tuipresent -install-skill -agent pi,codex              # pi and Codex, in this project
+tuipresent -install-skill -agent all                   # all five, in this project
+tuipresent -install-skill -agent all -skill-dir user   # all five, for every project (your home directory)
+tuipresent -install-skill -skill-dir DIR/tuipresent-deck   # any other runtime: DIR becomes the skill directory
+tuipresent -print-skill > SKILL.md                     # just the skill text, for runtimes that take one file
 ```
 
-It writes `SKILL.md` and `references/` (`GUIDE.md`, `LANGUAGE.md`, `EXAMPLES.md`, `frontmatter.schema.json`), refuses to overwrite existing files without `-force`, and never writes through a symlink. Copying by hand also works: copy `docs/agent-skill/SKILL.md` to `.claude/skills/tuipresent-deck/` in a clone, though then its `docs/...` paths refer to the clone.
+`-agent` takes `claude`, `pi`, `codex`, `opencode`, `crush`, a comma-separated list of them, or `all` (the default is `claude`). Each agent gets the directory it reads:
+
+| Agent | `-skill-dir project` (default) | `-skill-dir user` | Notes |
+|-------|-------------------------------|-------------------|-------|
+| Claude Code | `.claude/skills/tuipresent-deck` | `~/.claude/skills/tuipresent-deck` | Claude Code reads only this location. |
+| pi | `.agents/skills/tuipresent-deck` | `~/.agents/skills/tuipresent-deck` | pi asks you to trust a project before it loads project skills (`/trust` remembers the answer); a user install is not asked about. |
+| Codex | `.agents/skills/tuipresent-deck` | `~/.agents/skills/tuipresent-deck` | Restart `codex` if it is already running. |
+| OpenCode | `.agents/skills/tuipresent-deck` | `~/.agents/skills/tuipresent-deck` | OpenCode also reads `.claude/skills`. |
+| Crush | `.agents/skills/tuipresent-deck` | `~/.agents/skills/tuipresent-deck` | Crush also reads `.claude/skills`. |
+
+`.agents/skills` is the shared Agent Skills location, so pi, Codex, OpenCode and Crush share one copy, and `-agent all` writes two directories, not five. `project` means the current directory; pi, Codex and OpenCode also find a skill in a parent folder (pi and Codex up to the repository root).
+
+It writes `SKILL.md` and `references/` (`GUIDE.md`, `LANGUAGE.md`, `EXAMPLES.md`, `frontmatter.schema.json`), writes nothing at all unless every directory can be written, refuses to overwrite existing files without `-force`, and never writes through a symlink. With `-skill-dir DIR` the directory is the skill's own directory, so end it with `tuipresent-deck` (an agent looks for `<skills directory>/tuipresent-deck/SKILL.md`; a `SKILL.md` directly in a skills directory is skipped by Crush and ignored by Claude Code). Copying by hand also works: copy `docs/agent-skill/SKILL.md` to `.claude/skills/tuipresent-deck/` in a clone, though then its `docs/...` paths refer to the clone.
 
 ### Working with an agent
 
 1. Install the binary: `go install github.com/solarisjon/tuipresent/cmd/tuipresent@latest`.
-2. In your project, install the skill: `tuipresent -install-skill`.
-3. Start `claude` and ask: "make me a 10-slide deck about X".
+2. In your project, install the skill: `tuipresent -install-skill` (add `-agent pi,codex,opencode,crush` or `-agent all` for other agents).
+3. Start your agent (`claude`, `pi`, `codex`, `opencode` or `crush`) and ask: "make me a 10-slide deck about X".
 4. Keep `tuipresent deck.md` open in another terminal. It reloads on every save, so you watch the deck take shape; the agent verifies it with `-check` and `-dump` before handing off.
 
 ## Keeping docs and examples current

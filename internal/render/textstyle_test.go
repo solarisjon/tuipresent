@@ -92,6 +92,9 @@ func TestDetectCurly(t *testing.T) {
 	if !DetectCurly(env(map[string]string{"TERM_PROGRAM": "ghostty"})) {
 		t.Error("ghostty should support curly underlines")
 	}
+	if !DetectCurly(env(map[string]string{"TERM_PROGRAM": "rex", "TERM": "xterm-256color"})) {
+		t.Error("rex should support curly underlines")
+	}
 	if DetectCurly(env(map[string]string{"TERM_PROGRAM": "ghostty", "TMUX": "/tmp/x"})) {
 		t.Error("tmux should not")
 	}

@@ -14,7 +14,7 @@ Install with `go install github.com/solarisjon/tuipresent/cmd/tuipresent@latest`
 
 - [Agent docs index](docs/agent/README.md): read order and which file answers which question
 - [Agent guide](docs/AGENT_GUIDE.md): workflow from brief to verified deck, layout budget and rules of thumb, design guidance (including choosing a theme) and a pre-handoff checklist
-- [Agent skill](docs/agent-skill/SKILL.md): condensed, self-contained deck-authoring skill for agent runtimes; `tuipresent -install-skill [-skill-dir project|user|DIR] [-force]` installs it with its references (no checkout needed), `tuipresent -print-skill` prints it
+- [Agent skill](docs/agent-skill/SKILL.md): condensed, self-contained deck-authoring skill for agent runtimes; `tuipresent -install-skill [-agent claude,pi,codex,opencode,crush|all] [-skill-dir project|user|DIR] [-force]` installs it with its references (no checkout needed), `tuipresent -print-skill` prints it
 
 ## User documentation
 

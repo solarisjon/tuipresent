@@ -18,7 +18,7 @@ import (
 var Curly bool
 
 // DetectCurly reports whether the terminal named by the environment is known
-// to draw styled underlines: kitty, Ghostty, WezTerm and iTerm2, outside
+// to draw styled underlines: kitty, Ghostty, Rex, WezTerm and iTerm2, outside
 // tmux and screen.
 func DetectCurly(getenv func(string) string) bool {
 	term := getenv("TERM")
@@ -26,7 +26,7 @@ func DetectCurly(getenv func(string) string) bool {
 		return false
 	}
 	switch strings.ToLower(getenv("TERM_PROGRAM")) {
-	case "ghostty", "kitty", "wezterm", "iterm.app":
+	case "ghostty", "kitty", "rex", "wezterm", "iterm.app":
 		return true
 	}
 	return strings.Contains(term, "kitty") || strings.Contains(term, "ghostty") || strings.Contains(term, "wezterm") ||

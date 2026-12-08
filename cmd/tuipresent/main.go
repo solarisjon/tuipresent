@@ -37,6 +37,7 @@ var (
 )
 
 func main() {
+	resumeToken := takeResumeToken() // before anything can start a child process
 	dump := flag.Bool("dump", false, "print every frame to stdout and exit")
 	runExec := flag.Bool("exec", false, "with -check or -dump: run +exec blocks first so their output is measured and shown")
 	check := flag.Bool("check", false, "report slides that overflow a -w x -h screen and exit non-zero if any do")
@@ -49,6 +50,7 @@ func main() {
 	notesView := flag.Bool("notes", false, "show speaker notes for a presenter running the same deck in another terminal")
 	fade := flag.Bool("fade", true, "fade in content revealed by a pause; -fade=false makes reveals instant")
 	progress := flag.Bool("progress", true, "show deck progress in the terminal tab (OSC 9;4); -progress=false turns it off")
+	resume := flag.Bool("resume", true, "tell the terminal how to reopen the deck on the current slide after a restart (OSC 7577, Rex); -resume=false turns it off")
 	links := flag.String("links", "auto", "clickable links (OSC 8): auto|on|off (-dump and -check never emit them)")
 	images := flag.String("images", "auto", "image drawing: auto|kitty|sixel|iterm2|blocks|off (-dump and -check always use blocks unless off)")
 	themeName := flag.String("theme", "", "theme name or theme file (.yaml), overriding front matter; see -themes")
@@ -60,15 +62,16 @@ func main() {
 	dryRun := flag.Bool("dry-run", false, "with -export: print what would be written and run, touching nothing")
 	dwell := flag.Duration("dwell", 0, "with -export tape|vhs: time to rest on every slide and step (default: by amount of text)")
 	showVersion := flag.Bool("version", false, "print the version, commit, build date and Go version, then exit")
-	installSkillFlag := flag.Bool("install-skill", false, "install the agent skill (SKILL.md and references/) for Claude Code; see -skill-dir, -force")
-	skillTarget := flag.String("skill-dir", "project", "with -install-skill: project (./.claude/skills/tuipresent-deck), user (~/.claude/skills/tuipresent-deck) or a directory")
+	installSkillFlag := flag.Bool("install-skill", false, "install the agent skill (SKILL.md and references/) for Claude Code, pi, Codex, OpenCode or Crush; see -agent, -skill-dir, -force")
+	skillAgent := flag.String("agent", "", "with -install-skill: the agents to install for, comma-separated: claude, pi, codex, opencode, crush, or all (default claude)")
+	skillTarget := flag.String("skill-dir", "project", "with -install-skill: project (.claude/skills or .agents/skills in this directory), user (the same under your home directory) or a directory")
 	printSkill := flag.Bool("print-skill", false, "print the agent skill's SKILL.md to stdout and exit")
 	force := flag.Bool("force", false, "with -install-skill: overwrite existing skill files")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: tuipresent [flags] deck.md\n       tuipresent -themes\n       tuipresent -version\n       tuipresent -install-skill [-skill-dir project|user|DIR] [-force]\n       tuipresent -print-skill\n")
+		fmt.Fprintf(os.Stderr, "usage: tuipresent [flags] deck.md\n       tuipresent -themes\n       tuipresent -version\n       tuipresent -install-skill [-agent claude,pi,codex,opencode,crush|all] [-skill-dir project|user|DIR] [-force]\n       tuipresent -print-skill\n")
 		flag.PrintDefaults()
 	}
-	flag.Parse()
+	paths, _ := parseArgs(flag.CommandLine, os.Args[1:]) // flag.CommandLine exits on a bad flag
 	if *showVersion {
 		printVersion(os.Stdout)
 		return
@@ -78,7 +81,7 @@ func main() {
 		return
 	}
 	if *installSkillFlag || *printSkill {
-		os.Exit(runSkillCmd(*installSkillFlag, *printSkill, *skillTarget, *force, os.Stdout, os.Stderr))
+		os.Exit(runSkillCmd(*installSkillFlag, *printSkill, *skillTarget, *skillAgent, *force, os.Stdout, os.Stderr))
 	}
 	switch *themeBg {
 	case "", "terminal", "paint":
@@ -86,7 +89,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "-background %q: want terminal or paint\n", *themeBg)
 		os.Exit(2)
 	}
-	if flag.NArg() != 1 {
+	if len(paths) != 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -98,7 +101,7 @@ func main() {
 	if imgMode == img.Off {
 		render.Images.Mode = img.Off
 	}
-	path := flag.Arg(0)
+	path := paths[0]
 	d, err := deck.Load(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -171,6 +174,10 @@ func main() {
 	render.Hyperlinks = on
 	m := newModel(path, d, flags)
 	m.progress = *progress && oscSupported(os.Getenv, stdoutIsTTY())
+	m.rex = inRex(os.Getenv)
+	if *resume && stdoutIsTTY() && !multiplexed(os.Getenv) {
+		m.resume = newResumer(resumeToken, path, flagsAsTyped(flag.CommandLine, os.Args[1:]))
+	}
 	if imgMode == img.Auto {
 		imgMode = img.Detect(os.Getenv)
 	}
@@ -186,12 +193,14 @@ func main() {
 	m.watch, m.noFade, m.mouse = *watch, !*fade, *mouse
 	m.statePath, m.started = notes.StatePath(path), time.Now()
 	m.remote = newRemote(m.statePath, m.started)
-	statePath, cmdPath, hadProgress := m.statePath, m.remote.path, m.progress
+	statePath, cmdPath, hadProgress, clearSeq := m.statePath, m.remote.path, m.progress, m.progressClearSeq()
+	// The resume record is deliberately left alone here: a hangup or SIGTERM
+	// means the terminal is ending, which is when the record is needed.
 	defer cleanupOnSignal(func() {
 		notes.Remove(statePath)
 		notes.Remove(cmdPath)
 		if hadProgress {
-			fmt.Fprint(os.Stdout, progressClear)
+			fmt.Fprint(os.Stdout, clearSeq)
 		}
 	})()
 	m.slide = min(max(*start-1, 0), len(d.Slides)-1)
@@ -200,7 +209,10 @@ func main() {
 	notes.Remove(m.statePath)
 	notes.Remove(m.remote.path)
 	if m.progress {
-		fmt.Print(progressClear)
+		fmt.Print(clearSeq)
+	}
+	if m.resume != nil && m.userQuit {
+		fmt.Print(m.resume.clear())
 	}
 	if k := render.Images.Kitty; k != nil {
 		fmt.Print(k.Cleanup())
@@ -277,6 +289,12 @@ type model struct {
 	progressShown bool
 	progressSlide int
 	progressTotal int
+	rex           bool // the terminal is Rex: report status with OSC 7501 (see rex.go)
+	// Resume command reported to the terminal (OSC 7577), nil when off.
+	resume      *resumer
+	resumeShown bool
+	resumeSlide int
+	userQuit    bool // the user asked to quit, as opposed to a signal or an error
 	// Sixel and iTerm2 images are painted over the frame once it is shown
 	// (see overlay.go).
 	ovKey    string // what the screen is meant to show; "" when it has no images
@@ -313,6 +331,7 @@ func (m *model) Update(msg tea.Msg) (_ tea.Model, cmd tea.Cmd) {
 	defer func() { cmd = m.withImages(cmd) }()
 	defer func() { cmd = m.withOverlay(cmd) }()
 	defer func() { cmd = m.withProgress(cmd) }()
+	defer func() { cmd = m.withResume(cmd) }()
 	defer func() { cmd = m.withBigTitle(msg, cmd) }()
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -386,7 +405,7 @@ func (m *model) key(k string) tea.Cmd {
 	case "o":
 		m.openOverview()
 	case "q", "ctrl+c", "esc":
-		return tea.Quit
+		return m.quit()
 	case "right", "l", "space", "n", "pgdown", "enter", "j", "down":
 		return m.forward()
 	case "left", "h", "p", "pgup", "backspace", "k", "up":

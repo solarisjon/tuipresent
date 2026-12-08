@@ -35,7 +35,7 @@ func linksEnabled(mode string, getenv func(string) string, tty bool) (bool, erro
 	return false, fmt.Errorf("-links %q: want auto, on or off", mode)
 }
 
-// progressSeq is the OSC 9;4 sequence that shows the terminal tab's
+// progressSeq is the OSC 9;4 sequence (Rex gets OSC 7501 instead, see rex.go) that shows the terminal tab's
 // progress bar for slide (0-based) of slides: slide 1 of N reports 1/N, the
 // last slide 100.
 func progressSeq(slide, slides int) string {
@@ -55,10 +55,10 @@ func (m *model) withProgress(cmd tea.Cmd) tea.Cmd {
 	var seq string
 	switch want := m.progress && m.deck.ProgressEnabled(); {
 	case want && m.w > 0 && (!m.progressShown || m.progressSlide != m.slide || m.progressTotal != len(m.deck.Slides)):
-		seq = progressSeq(m.slide, len(m.deck.Slides))
+		seq = m.progressReport()
 		m.progressShown, m.progressSlide, m.progressTotal = true, m.slide, len(m.deck.Slides)
 	case !want && m.progressShown:
-		seq = progressClear
+		seq = m.progressClearSeq()
 		m.progressShown = false
 	}
 	if seq == "" {

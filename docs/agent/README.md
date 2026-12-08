@@ -4,7 +4,7 @@ These files are for LLM agents that write, check or answer questions about tuipr
 
 ## Read order
 
-0. **Setting up an agent without a checkout:** `tuipresent -install-skill`, then start the agent (see the README, "Working with an agent").
+0. **Setting up an agent without a checkout:** `tuipresent -install-skill` (add `-agent all` for pi, Codex, OpenCode and Crush as well as Claude Code), then start the agent (see the README, "Working with an agent").
 
 1. **Writing a deck from a brief:** start with [docs/agent-skill/SKILL.md](../agent-skill/SKILL.md) (condensed, self-contained workflow and rules), then [docs/AGENT_GUIDE.md](../AGENT_GUIDE.md) (full workflow, verification steps, layout budget, design guidance, pre-handoff checklist). Consult LANGUAGE.md for any construct you are unsure about: the guide links to it instead of restating syntax.
 2. **Answering a precise question about the syntax or layout** (what does X parse to, how many rows does Y take, why did Z vanish): go straight to [LANGUAGE.md](LANGUAGE.md), then confirm with the matching case in [EXAMPLES.md](EXAMPLES.md).

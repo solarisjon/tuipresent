@@ -29,11 +29,11 @@ Every command-line flag, key, front-matter key, theme, directive and layout numb
 ```sh
 tuipresent [flags] deck.md
 tuipresent -themes
-tuipresent -install-skill [-skill-dir project|user|DIR] [-force]
+tuipresent -install-skill [-agent claude,pi,codex,opencode,crush|all] [-skill-dir project|user|DIR] [-force]
 tuipresent -print-skill
 ```
 
-Exactly one deck file is required (except with `-themes`, `-version`, `-install-skill` and `-print-skill`). Boolean flags take `-flag` or `-flag=false`.
+Exactly one deck file is required (except with `-themes`, `-version`, `-install-skill` and `-print-skill`). Flags may come before or after the deck (`tuipresent deck.md -theme nord`); a bare `--` ends them. Boolean flags take `-flag` or `-flag=false`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -44,7 +44,8 @@ Exactly one deck file is required (except with `-themes`, `-version`, `-install-
 | `-version` | `false` | Print `tuipresent v1.0.0-rc1 (commit abc1234, built 2026-..., go1.27.4)` and exit; no deck needed. Release builds inject the version with `-ldflags "-X main.version=..."`; without it the version is `dev` (or the module version under `go install pkg@version`) and the commit and date come from the build's embedded VCS info when there is any. |
 | `-themes` | | Print the built-in theme names, each marked `light` or `dark` with a one-line color swatch, and exit. |
 | `-fade` | `true` | Fade in content revealed by a pause. `-fade=false` makes every reveal instant, overriding the deck. |
-| `-progress` | `true` | Show deck progress in the terminal tab (OSC 9;4), updated on every slide change and cleared on exit. `-progress=false` turns it off, overriding the deck. Never used with `-dump`, `-check` or when stdout is not a terminal. |
+| `-progress` | `true` | Show deck progress in the terminal tab (OSC 9;4; in Rex, an OSC 7501 status record), updated on every slide change and cleared on exit. `-progress=false` turns it off, overriding the deck. Never used with `-dump`, `-check` or when stdout is not a terminal. |
+| `-resume` | `true` | Tell the terminal how to reopen the deck on the current slide after a restart (OSC 7577, used by Rex; see [Rex](#terminal-integration)). Only sent when the terminal offers a resume token and stdout is a terminal outside tmux and screen. `-resume=false` turns it off. |
 | `-links MODE` | `auto` | Clickable links (OSC 8): `auto` when stdout is a terminal that is not `dumb`, the Linux console or macOS Terminal.app; `on` forces them; `off` prints link text followed by its dimmed URL. `-dump` and `-check` always use the `off` form. |
 | `-watch` | `true` | Reload the deck (and its custom theme file) when the file changes. `-watch=false` disables it (`r` still reloads). |
 | `-mouse` | `true` | Mouse navigation: click the left/right third for back/forward, wheel to step, click a card in the overview. `-mouse=false` leaves the mouse to the terminal (text selection). |
@@ -60,9 +61,10 @@ Exactly one deck file is required (except with `-themes`, `-version`, `-install-
 | `-format FMT` | | With `-export`: `gif` (default), `mp4` or `webm` for `tape` and `vhs`; `png` (default) or `svg` for `freeze`. |
 | `-dry-run` | `false` | With `-export`: print the tape or the `freeze` commands and write and run nothing. Needs neither tool installed. |
 | `-install-skill` | `false` | Write the agent skill (`SKILL.md` plus `references/GUIDE.md`, `LANGUAGE.md`, `EXAMPLES.md`, `frontmatter.schema.json`) into the skill directory and exit; no deck needed. The files are built into the binary. Never overwrites without `-force`, never writes through a symlink. See [Working with an agent](../../README.md#working-with-an-agent). |
-| `-skill-dir WHERE` | `project` | With `-install-skill`: `project` (`./.claude/skills/tuipresent-deck`), `user` (`~/.claude/skills/tuipresent-deck`) or a directory, which becomes the skill directory itself. |
+| `-agent LIST` | `claude` | With `-install-skill`: the agents to install for, comma-separated, or `all`: `claude`, `pi`, `codex`, `opencode`, `crush`. Claude Code gets `.claude/skills/tuipresent-deck`; the others read the shared `.agents/skills/tuipresent-deck` and share one copy. Nothing is written unless every directory can be. An unknown agent, or `-agent` with a `-skill-dir` directory, is a usage error (exit 2). See [Working with an agent](../../README.md#working-with-an-agent). |
+| `-skill-dir WHERE` | `project` | With `-install-skill`: `project` (the current directory) or `user` (your home directory), each holding `.claude/skills/tuipresent-deck` and/or `.agents/skills/tuipresent-deck` as `-agent` says; or a directory, which becomes the skill directory itself and should be named `tuipresent-deck` (anything else prints a warning: Crush skips a skill whose name does not match its directory). |
 | `-force` | `false` | With `-install-skill`: replace existing skill files (regular files only). |
-| `-print-skill` | `false` | Print the skill's `SKILL.md` to stdout and exit, for agent runtimes that take a single instruction file. Doc paths point at `references/`; install with `-install-skill -skill-dir DIR` to get those files too. |
+| `-print-skill` | `false` | Print the skill's `SKILL.md` to stdout and exit, for agent runtimes that take a single instruction file. Doc paths point at `references/`; install with `-install-skill` to get those files too. |
 | `-dwell D` | auto | With `-export tape` or `vhs`: rest D (such as `3s`) on every slide and step instead of 2 s plus 100 ms per word (at most 10 s per slide, at least 1 s per step). |
 
 `-check` output and exit status:
@@ -461,7 +463,35 @@ Turning it off, broadest first:
 
 **Links.** `[text](https://example.com)` shows only `text`, as an OSC 8 hyperlink: Ctrl/Cmd-click opens it in terminals that support them (ghostty, kitty, iTerm2, WezTerm, foot, GNOME Terminal and most others). Where hyperlinks are off (`-links off`, no terminal, a `dumb` terminal, the Linux console, macOS Terminal.app, `-dump`, `-check`) the text is followed by its URL in the dim color so it can still be read and copied. Only absolute URLs (`https:`, `mailto:` and so on) become hyperlinks; a relative link or `#anchor` shows its text alone. Autolinks (`<https://...>` or a bare URL) show the URL itself. Transitions and pause fades play over the same text; links stay intact and aligned.
 
-**Progress.** On terminals that understand OSC 9;4 (ghostty, WezTerm, Windows Terminal, recent iTerm2), the tab or window shows a progress bar equal to the current slide over the slide count (slide 1 of 10 is 10%, the last slide 100%). It updates on every slide change, follows reloads, and is cleared when tuipresent exits, including on `ctrl+c`, an error, `SIGTERM` or `SIGHUP`. Turn it off with `-progress=false` (this session) or `progress: false` in front matter (the deck; also `off`, `no`, `none`). It is never sent with `-dump`, `-check`, or when stdout is not a terminal.
+**Progress.** On terminals that understand OSC 9;4 (ghostty, WezTerm, Windows Terminal, recent iTerm2), the tab or window shows a progress bar equal to the current slide over the slide count (slide 1 of 10 is 10%, the last slide 100%). In Rex it is an OSC 7501 status record instead (see [Rex](#terminal-integration)). It updates on every slide change, follows reloads, and is cleared when tuipresent exits, including on `ctrl+c`, an error, `SIGTERM` or `SIGHUP`. Turn it off with `-progress=false` (this session) or `progress: false` in front matter (the deck; also `off`, `no`, `none`). It is never sent with `-dump`, `-check`, or when stdout is not a terminal.
+
+**Rex.** [Rex](https://www.superlogical.com/rex) is a terminal and multiplexer built on libghostty. tuipresent finds it by `TERM_PROGRAM=rex` (its `TERM` is plain `xterm-256color`), outside tmux and screen, and treats it as a capable terminal: images are drawn with kitty graphics, and `title_style: curly` and `.curly` text get real curly underlines. Big titles stay block letters, because Rex ignores kitty text sizing (OSC 66). Two Rex sequences add to that:
+
+- *Status (OSC 7501).* Rex ignores the OSC 9;4 progress bar, so in Rex the presenter reports a `working` record instead, with the deck's progress and a message such as `Slide 6 of 19: Pauses reveal one step at a time`. Rex shows it in the tab header and the session picker. It follows `-progress` and `progress:` like the tab bar does, and is cleared on exit.
+- *Resume (OSC 7577).* On every slide change the presenter tells Rex the command that reopens the deck there, `tuipresent -slide 6 /path/to/deck.md` followed by the flags you started with, exactly as typed. When you quit with `q`, `esc` or `ctrl+c` it clears the record. It does not on `SIGHUP` or `SIGTERM`, which mean the terminal is ending, which is when the record is needed. The token Rex provides is never written anywhere, and is removed from the environment before anything else starts, so `+exec` blocks and the export tools cannot register commands. `-resume=false` turns it off.
+
+Rex resumes a program only if a `resume.trust` rule names it, so add one to `~/.config/rex/init.lua` (change `~/talks` to where your decks live; a deck inside that folder matches):
+
+```lua
+rex.set("resume.trust.tuipresent", {
+  command = { "tuipresent", "-slide", rex.match.id, rex.match.under("~/talks") },
+  flags = {
+    ["-slide"]      = { "drop", values = 1 },
+    ["-theme"]      = { "keep", values = 1 },
+    ["-transition"] = { "keep", values = 1 },
+    ["-background"] = { "keep", values = 1 },
+    ["-links"]      = { "keep", values = 1 },
+    ["-images"]     = { "keep", values = 1 },
+  },
+})
+```
+
+Run `rex config check` to see the rule, and `rex config reload` to apply it. After a Rex restart, each terminal that was presenting reopens the deck on the slide it was on, with the flags the rule keeps. To see why a deck is not resumed, run `rex block call -b "$REX_BLOCK" program_resume_records` in its terminal and read `untrusted_reason`:
+
+- `no_rule`: the deck is outside the rule's directory, or the command does not match it. A `tuipresent` that is not on `PATH` is reported by its absolute path, and the rule's first word must then be that path.
+- `flag_not_listed`: the presenter was started with a flag the rule does not list. List every flag you use. Rex cannot name a flag that contains `=`, so a presenter started with `-fade=false`, `-mouse=false`, `-watch=false` or `-progress=false` is not resumed; put `fade: false` or `progress: false` in the deck's front matter instead.
+
+The `-notes` view is not resumed.
 
 ## Sharing and export
 

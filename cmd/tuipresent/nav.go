@@ -61,7 +61,7 @@ func (m *model) overviewKey(k string) tea.Cmd {
 	g := m.grid()
 	switch k {
 	case "q", "ctrl+c":
-		return tea.Quit
+		return m.quit()
 	case "esc", "o":
 		m.overview = false
 	case "left", "h":

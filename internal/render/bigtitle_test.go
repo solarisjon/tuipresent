@@ -282,6 +282,7 @@ func TestDetectTextSizing(t *testing.T) {
 		"screen":        {env("TERM", "screen-256color", "KITTY_WINDOW_ID", "3"), false},
 		"ghostty":       {env("TERM_PROGRAM", "ghostty", "TERM", "xterm-ghostty"), false},
 		"plain xterm":   {env("TERM", "xterm-256color"), false},
+		"rex":           {env("TERM_PROGRAM", "rex", "TERM", "xterm-256color"), false}, // ignores OSC 66 (probed on preview.25)
 		"forced on":     {env("TUIPRESENT_TEXT_SIZING", "on", "TERM", "xterm-ghostty"), true},
 		"forced off":    {env("TUIPRESENT_TEXT_SIZING", "off", "TERM", "xterm-kitty"), false},
 		"empty":         {env(), false},
