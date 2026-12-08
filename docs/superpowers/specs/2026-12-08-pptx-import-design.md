@@ -11,7 +11,7 @@ Evidence for the decisions below is in `2026-12-08-pptx-import-validation/`: fou
 Non-goals (each is a possible follow-up, none is built now):
 
 - Visual fidelity: fonts, colors, shapes, gradients, animations and slide transitions are dropped.
-- Charts, SmartArt, OLE objects and video: skipped with a warning.
+- Charts, SmartArt and OLE objects: skipped with a warning. Video is not recognised: its poster frame converts as a picture.
 - Deriving a tuipresent theme from the pptx theme colors.
 - Presenting a `.pptx` directly (`tuipresent deck.pptx`).
 - A flag to include hidden slides, or to convert unsupported image formats by shelling out to `sips` or `soffice`.
@@ -24,7 +24,7 @@ tuipresent -import deck.pptx [-out DECK.md] [-theme NAME] [-force] [-dry-run] [-
 ```
 
 - Output: `DECK.md`, default `<input stem>.md` in the current directory. Images go to `<output stem>_assets/` next to it, named `image01.png`, `image02.jpg`, and so on, and the deck references them by relative path.
-- `-out` (existing flag, so far for `-export`) is the output deck path. `-theme` is written into the front matter. `-w`/`-h` (existing, default 100x30) set the size of the advisory overflow check (section 7). `-dry-run` prints what would be written and touches nothing. `-force` overwrites.
+- `-out` (existing flag, so far for `-export`) is the output deck path. `-theme` is written into the front matter. `-w`/`-h` (existing, default 100x30) set the size of the advisory overflow check (section 7). `-dry-run` prints the summary line, as `would write ...`, and touches nothing; it fails wherever the real run would (an existing output, a missing output directory). `-force` overwrites.
 - Without `-force`, an existing output file is an error, and so is an existing assets directory when the deck has images (a deck without images creates no assets directory and does not look for one). With it, only files the import writes are replaced. Nothing is ever deleted. The deck is written last, through a temporary file and a rename, so a failed import never leaves a half-written deck.
 - `-import` cannot be combined with `-check`, `-dump`, `-export`, `-notes`, `-install-skill` or `-print-skill` (usage error, exit 2).
 - stdout: one summary line, `wrote deck.md: 8 slides, 3 warnings, 2 images (deck_assets/)`; the warning count is every warning printed on stderr, overflow warnings included, and the images clause is left out when there are none. stderr: one `slide N: message` line per warning.
@@ -92,14 +92,14 @@ Conservative on purpose: guess only what the sample showed to be recoverable, an
 1. **Quote.** A shape whose entire text is one opening quotation mark (`"`, a curly quote, a guillemet) at a size of at least 0.10 `H`. It is dropped, and the nearest following text becomes an italic pull-quote wrapped in curly quotes. Later lines are paragraphs, the first of them bold (the attribution). The slide is centered. This runs first because the glyph is the largest text on the slide and would otherwise win the title.
 2. **Title.** The largest text with at least two letters, excluding numeric text ("01", "72%", "6.5 hrs"). Sizes within 5% are equal; a tie between shapes that are not in the same column group means no title (refusal).
 3. **Eyebrow.** All caps, at most 0.5 `T`, less than 1.5 `T` above the title, left edge within 0.10 `W`. It takes the `subtitle` slot.
-4. **Subtitle.** The first remaining text under the title, at most 0.75 `T`, within 0.6 `T` of it, and not part of a stack of two or more same-size items. It takes the `subtitle` slot if the eyebrow has not, and the line is at most 72 cells; otherwise it is a paragraph.
+4. **Subtitle.** The first remaining text under the title, at most 0.75 `T`, and as built within 1.8 `T` of it measured top to top (the title's own line is about 1.2 `T`, plus the 0.6 `T` gap; box-to-box distances proved fragile, R1), and not part of a stack of two or more same-size items. It takes the `subtitle` slot if the eyebrow has not, and the line is at most 72 cells; otherwise it is a paragraph.
 5. **Cards and columns.** A filled rectangle containing two or more text boxes is one card. Text boxes sharing a row (tops within 0.25 of the font size) and a column edge or center within 0.01 `W` form columns. A row of 2 to 4 groups becomes `column_layout`. Rows of groups with the same template stack as consecutive column rows (a 2x2 grid is two rows).
 6. **Bullet markers.** Small filled shapes (side at most 0.045 `H`) left of two or more same-size lines, within 0.03 `W`, mean a list.
 7. **Centered.** If the first text starts at 0.20 `H` or lower, the slide is `jump_to_middle`. Top-anchored slides start near 0.09 `H`.
 
 Everything left is paragraphs in y-then-x order (reading order by geometry; the z-order of a PptxGenJS-style deck is only mostly reading order).
 
-Refuse to guess, emit plain paragraphs and one warning: a title-size tie; column groups with differing templates or more than 4 clusters in a row; connector or diagram slides; charts (bar heights in decorative shapes are never read as data); mixed-size multi-paragraph shapes; overlapping text boxes; any slide where a font size cannot be resolved.
+Refuse to guess, emit plain paragraphs and one warning: a title-size tie; column groups with differing templates or more than 4 clusters in a row; connector or diagram slides; mixed-size multi-paragraph shapes; overlapping text boxes; any slide where a font size cannot be resolved.
 
 ### 5.4 Policy defaults
 
@@ -163,6 +163,18 @@ The escaper was built against the fuzz oracle and differs from the 5.7 tables in
 - A title or subtitle escapes only what its parser treats as syntax: backslash, backtick, `*`, doubled `~~` and `==`, the `!` of a leading `<!--` or `![`, and the second `>` of `-->`. A title that is exactly `---` becomes `\---`.
 - Callers: escape a whole paragraph in one call, because a lone `==`, `++` or address split across runs can still pair across calls. Link text goes through `EscapeBody`; the link destination needs `EscapeLinkDest` (spaces and parentheses percent-encoded, nothing else changed). Emit link text only, never a link, inside a table cell (glamour draws a footnote row).
 - `Verify` counts slides that carry at least one note.
+
+### 5.9 Behavior added while building
+
+Not in the first draft of this spec, kept because a test or a review showed it was needed.
+
+- `-out` naming the input `.pptx` is refused, with or without `-force` (it overwrote the input). A missing output directory is an error, in a dry run too.
+- Warnings are one list, conversion and overflow together, sorted by slide (stable within a slide).
+- On a fallback slide a chart frame is skipped with its own warning and the rest of the slide is still guessed; bars drawn as plain shapes are never read as data. Text whose centre is off the slide is dropped without a warning (the placeholder path keeps such text).
+- An empty subtitle placeholder writes nothing; subtitle text that is not a one-line directive keeps its bold, italic and links.
+- The reader also limits XML elements per part (2,000,000) and group nesting (64), beyond the four limits of section 4, and every asset is written through a temporary file and a rename, as the deck is.
+- A comparison layout with four body placeholders (a heading and its content on each side) becomes two columns of two.
+- An empty notes body (PowerPoint writes one when the notes pane was opened and left blank) is not a note: nothing is written and it is not counted.
 
 ## 6. Deck assembly
 

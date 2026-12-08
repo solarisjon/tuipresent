@@ -723,3 +723,42 @@ func TestImportPrintsTheConversionWarningsAsGivenAndCountsThem(t *testing.T) {
 		t.Errorf("stdout %q, want %q", stdout, want)
 	}
 }
+
+// Conversion warnings and overflow warnings are one list, sorted by slide.
+func TestImportSortsConversionAndOverflowWarningsBySlide(t *testing.T) {
+	d := pptxtest.New()
+	var items []pptxtest.Paragraph
+	for i := 1; i <= 40; i++ {
+		items = append(items, pptxtest.P("item "+strconv.Itoa(i)))
+	}
+	d.AddSlide("obj").Title("Long").Placeholder(pptxtest.PH{Idx: 1}, items...) // slide 1 overflows
+	d.AddSlide("titleOnly").Title("Chart").Add(pptxtest.GraphicFrame(pptxtest.Frame{X: 914400, Y: 914400, W: 4572000, H: 2743200}, pptxtest.ChartURI))
+	in := filepath.Join(t.TempDir(), "mixed.pptx")
+	if err := d.WriteFile(in); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, stderr := runIn(t, t.TempDir(), importOpts{paths: []string{in}})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "slide 1: overflows") || !strings.HasPrefix(lines[1], "slide 2: chart skipped") {
+		t.Errorf("stderr lines = %q, want the slide 1 overflow line, then the slide 2 chart line", lines)
+	}
+}
+
+func TestImportRefusesAnOutputDirectoryThatDoesNotExistEvenInADryRun(t *testing.T) {
+	in := twoSlides(t, "deck.pptx")
+	for _, dry := range []bool{false, true} {
+		code, stdout, stderr := runIn(t, t.TempDir(), importOpts{paths: []string{in}, out: filepath.Join("no", "such", "dir", "x.md"), dryRun: dry})
+
+		if code != 1 || stdout != "" {
+			t.Errorf("dryRun=%v: exit %d, stdout %q, want exit 1 and nothing on stdout", dry, code, stdout)
+		}
+		if !strings.Contains(stderr, "directory") || !strings.Contains(stderr, filepath.Join("no", "such", "dir")) || strings.Contains(stderr, ".tmp") {
+			t.Errorf("dryRun=%v: stderr %q should name the missing directory and not a temporary file", dry, stderr)
+		}
+	}
+}

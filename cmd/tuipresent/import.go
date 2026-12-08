@@ -83,6 +83,10 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 	if out == "" {
 		out = stemOf(input) + ".md"
 	}
+	if st, err := os.Stat(filepath.Dir(out)); err != nil || !st.IsDir() {
+		fmt.Fprintf(stderr, "%s: the output directory does not exist\n", filepath.Dir(out))
+		return 1
+	}
 	if sameFile(input, out) {
 		fmt.Fprintf(stderr, "%s is the input; choose another -out so the .pptx is not overwritten\n", out)
 		return 1
@@ -123,11 +127,23 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 	// The conversion's own warnings come first; they are the converter's
 	// words, one line each, as they were given.
 	warnings := append(slices.Clone(res.Warnings), overflowWarnings(markdown, filepath.Dir(out), o.w, o.h, res.Sources)...)
+	sortBySlide(warnings)
 	for _, w := range warnings {
 		fmt.Fprintln(stderr, w)
 	}
 	fmt.Fprintf(stdout, "%s %s: %s\n", verb, out, importSummary(res.Slides, len(warnings), len(res.Assets), filepath.Join(filepath.Dir(out), assetsDir)))
 	return status
+}
+
+// sortBySlide orders "slide N: ..." lines by N, keeping the order of lines for
+// one slide as they were produced. A line without a slide number sorts first.
+func sortBySlide(lines []string) {
+	slideOf := func(line string) int {
+		var n int
+		fmt.Sscanf(line, "slide %d:", &n)
+		return n
+	}
+	slices.SortStableFunc(lines, func(a, b string) int { return slideOf(a) - slideOf(b) })
 }
 
 // overflowWarnings is the advisory pass of -check: one line for every slide of

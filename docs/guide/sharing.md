@@ -116,7 +116,7 @@ Converted:
 Not converted:
 
 - Fonts, colors, shapes, gradients, animations and slide transitions. The PowerPoint theme is not turned into a tuipresent theme; use `-theme`.
-- Charts, SmartArt and OLE objects (skipped with a warning), and video.
+- Charts, SmartArt and OLE objects (skipped with a warning). Video is not recognised; its poster frame comes through as a picture.
 - Hidden slides, skipped with a warning along with their notes. There is no option to include them.
 - Footers, dates and slide numbers.
 - Picture alt text. The width option takes its place.
@@ -139,7 +139,7 @@ After converting, the import also measures the new deck the way `-check` does, a
 | Exit | Meaning |
 |------|---------|
 | 0 | The deck was written. Warnings are allowed. |
-| 1 | The file cannot be converted (not a zip, a legacy `.ppt`, password-protected, Strict OOXML, no slides, over a safety limit), or the deck failed the import's own check. |
+| 1 | The file cannot be converted (not a zip, a legacy `.ppt`, password-protected, Strict OOXML, no slides, over a safety limit); the theme is unknown; the output exists and `-force` was not given (an existing assets directory only counts when the deck has pictures); the output directory does not exist; `-out` is the input file; a write fails; or the deck failed the import's own check. |
 | 2 | Usage error, including `-import` combined with `-check`, `-dump`, `-export`, `-notes`, `-install-skill` or `-print-skill`. |
 
 The import's own check parses the deck it wrote and compares the slide count and the number of slides with notes against what it meant to write. If they differ, the converter has a bug (an unescaped code fence is the usual cause). The deck is still written, an `internal error` line says what differs and asks for a bug report, and the exit status is 1.

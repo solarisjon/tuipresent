@@ -103,9 +103,10 @@ const (
 )
 
 // Shape is one object on a slide. The model holds text placeholders and text
-// boxes, pictures, tables and the graphic frames that were skipped. It does not
-// hold shapes that have no text body and are not placeholders (rectangles,
-// lines, connectors, freeforms): their fill and geometry are not read.
+// boxes, pictures, tables, the graphic frames that were skipped, and the shapes
+// that carry no text: decorations (a filled rectangle behind a card, a small
+// square beside a bullet) and connectors, for which only the frame, geometry and
+// fill are read. Freeforms, groups' own outlines and other drawing detail are not.
 type Shape struct {
 	Kind ShapeKind
 	// Placeholder is set when the shape is a placeholder, whatever its Kind.

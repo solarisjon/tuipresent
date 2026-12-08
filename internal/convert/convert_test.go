@@ -630,3 +630,33 @@ func TestAPresentationWithNoSlidesLeftIsAnError(t *testing.T) {
 		t.Errorf("error = %v, want \"no slides to convert\"", err)
 	}
 }
+
+// PowerPoint's title layout always has a subtitle placeholder, usually empty.
+func TestAnEmptySubtitlePlaceholderWritesNothing(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("title").
+		Placeholder(pptxtest.PH{Type: "ctrTitle"}, pptxtest.P("Hello")).
+		Placeholder(pptxtest.PH{Type: "subTitle", Idx: 1}, pptxtest.P(""))
+
+	res := convertDeck(t, d, convert.Options{})
+
+	if want := "<!-- jump_to_middle -->\n\nHello\n===\n"; res.Markdown != want {
+		t.Errorf("markdown:\n%q\nwant:\n%q", res.Markdown, want)
+	}
+}
+
+func TestSubtitleParagraphsKeepTheirFormattingAndLinks(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("title").
+		Placeholder(pptxtest.PH{Type: "ctrTitle"}, pptxtest.P("Hello")).
+		Placeholder(pptxtest.PH{Type: "subTitle", Idx: 1}, pptxtest.P("Line one"),
+			pptxtest.Runs(pptxtest.Run{Text: "Line "}, pptxtest.Run{Text: "two", Bold: true}, pptxtest.Run{Text: " "},
+				pptxtest.Run{Text: "site", Link: "https://x.com"}))
+
+	res := convertDeck(t, d, convert.Options{})
+
+	want := "<!-- jump_to_middle -->\n\nHello\n===\n\nLine one\n\nLine **two** [site](https://x.com)\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%q\nwant:\n%q", res.Markdown, want)
+	}
+}

@@ -199,14 +199,22 @@ func (w *slideBlocks) chunk(s pptx.Slide) (string, bool) {
 }
 
 // subtitleBlocks writes a subtitle's paragraphs: the subtitle directive for one
-// paragraph that fits on a line, else a paragraph each.
+// paragraph that fits on a line, else a paragraph each with its formatting and
+// links. An empty subtitle (PowerPoint's title layout always has the placeholder)
+// writes nothing.
 func subtitleBlocks(paras []pptx.Paragraph) []string {
-	if len(paras) == 1 && ansi.StringWidth(paragraphText(paras[0])) <= maxLineCells {
-		return []string{"<!-- subtitle: " + EscapeTitle(paragraphText(paras[0])) + " -->"}
+	var texts []pptx.Paragraph
+	for _, para := range paras {
+		if strings.TrimSpace(paragraphText(para)) != "" {
+			texts = append(texts, para)
+		}
+	}
+	if len(texts) == 1 && ansi.StringWidth(paragraphText(texts[0])) <= maxLineCells {
+		return []string{"<!-- subtitle: " + EscapeTitle(paragraphText(texts[0])) + " -->"}
 	}
 	var blocks []string
-	for _, para := range paras {
-		blocks = append(blocks, EscapeBody(paragraphText(para)))
+	for _, para := range texts {
+		blocks = append(blocks, inlineMarkdown(para, EscapeBody, true))
 	}
 	return blocks
 }
