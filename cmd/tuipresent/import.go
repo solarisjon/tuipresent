@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/solarisjon/tuipresent/internal/convert"
@@ -110,8 +111,35 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	fmt.Fprintf(stdout, "%s %s: %s\n", verb, out, importSummary(res, filepath.Join(filepath.Dir(out), assetsDir)))
+	// The conversion's own warnings come first; they are the converter's
+	// words, one line each, as they were given.
+	warnings := append(slices.Clone(res.Warnings), overflowWarnings(markdown, filepath.Dir(out), o.w, o.h)...)
+	for _, w := range warnings {
+		fmt.Fprintln(stderr, w)
+	}
+	fmt.Fprintf(stdout, "%s %s: %s\n", verb, out, importSummary(res.Slides, len(warnings), len(res.Assets), filepath.Join(filepath.Dir(out), assetsDir)))
 	return status
+}
+
+// overflowWarnings is the advisory pass of -check: one line for every slide of
+// markdown that overflows a w x h screen. dir is where the deck is written, so
+// its images are found. N is the slide's position in the deck as written, and
+// the conversion's own warnings number slides by their position in the .pptx;
+// the two differ once a hidden slide has been skipped.
+func overflowWarnings(markdown, dir string, w, h int) []string {
+	d, err := deck.Parse(markdown)
+	if err != nil {
+		return nil // Verify has reported it
+	}
+	d.Dir = dir
+	r := render.New(d)
+	var out []string
+	for i := range d.Slides {
+		if rows, cols := r.Overflow(i, w, h); rows > 0 || cols > 0 {
+			out = append(out, fmt.Sprintf("slide %d: overflows %dx%d by %d rows, %d cols", i+1, w, h, rows, cols))
+		}
+	}
+	return out
 }
 
 // importTheme resolves -theme the way the presenter does (deckFlags): a
@@ -240,10 +268,10 @@ func replaceWith(tmp *os.File, data []byte, path string) error {
 
 // importSummary is what follows "wrote DECK: " on the summary line; assets is
 // the path of the assets directory.
-func importSummary(res convert.Result, assets string) string {
-	s := fmt.Sprintf("%s, %s", count(res.Slides, "slide"), count(len(res.Warnings), "warning"))
-	if n := len(res.Assets); n > 0 {
-		s += fmt.Sprintf(", %s (%s/)", count(n, "image"), assets)
+func importSummary(slides, warnings, images int, assets string) string {
+	s := fmt.Sprintf("%s, %s", count(slides, "slide"), count(warnings, "warning"))
+	if images > 0 {
+		s += fmt.Sprintf(", %s (%s/)", count(images, "image"), assets)
 	}
 	return s
 }

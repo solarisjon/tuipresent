@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -506,5 +507,58 @@ func TestImportStillWritesTheDeckWhenVerificationFails(t *testing.T) {
 	}
 	if d, err := deck.Load(filepath.Join(cwd, "blank-notes.md")); err != nil || len(d.Slides) != 1 {
 		t.Errorf("the deck was not written: %v", err)
+	}
+}
+
+// longList is a three-slide deck whose second slide has forty one-line bullets.
+// A titled slide has h-7 body rows (LANGUAGE.md 11.3), so at 100x30 the list
+// overflows by 40-23 = 17 rows and the other two slides fit.
+func longList(t *testing.T) string {
+	t.Helper()
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Short").Placeholder(pptxtest.PH{Idx: 1}, pptxtest.P("one"))
+	var items []pptxtest.Paragraph
+	for i := 1; i <= 40; i++ {
+		items = append(items, pptxtest.P("item "+strconv.Itoa(i)))
+	}
+	d.AddSlide("obj").Title("Long").Placeholder(pptxtest.PH{Idx: 1}, items...)
+	d.AddSlide("obj").Title("Also short").Placeholder(pptxtest.PH{Idx: 1}, pptxtest.P("two"))
+	in := filepath.Join(t.TempDir(), "long.pptx")
+	if err := d.WriteFile(in); err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
+func TestImportWarnsAboutSlidesThatOverflowButStillSucceeds(t *testing.T) {
+	in := longList(t)
+
+	code, stdout, stderr := runIn(t, t.TempDir(), importOpts{paths: []string{in}, w: 100, h: 30})
+
+	if code != 0 {
+		t.Errorf("exit %d, want 0: an overflow is advice, not an error", code)
+	}
+	if want := "slide 2: overflows 100x30 by 17 rows, 0 cols\n"; stderr != want {
+		t.Errorf("stderr %q, want %q", stderr, want)
+	}
+	if want := "wrote long.md: 3 slides, 1 warning\n"; stdout != want {
+		t.Errorf("stdout %q, want %q", stdout, want)
+	}
+}
+
+func TestImportOverflowCheckUsesTheGivenScreenSize(t *testing.T) {
+	in := longList(t)
+
+	// 100x80 has 80-7 = 73 body rows: the forty items fit.
+	code, stdout, stderr := runIn(t, t.TempDir(), importOpts{paths: []string{in}, w: 100, h: 80})
+	if code != 0 || stderr != "" || stdout != "wrote long.md: 3 slides, 0 warnings\n" {
+		t.Errorf("at 100x80: exit %d, stdout %q, stderr %q; want a clean import", code, stdout, stderr)
+	}
+
+	// 100x20 has 13 body rows: the list overflows by 40-13 = 27 and the
+	// one-item slides still fit.
+	code, _, stderr = runIn(t, t.TempDir(), importOpts{paths: []string{in}, w: 100, h: 20})
+	if want := "slide 2: overflows 100x20 by 27 rows, 0 cols\n"; code != 0 || stderr != want {
+		t.Errorf("at 100x20: exit %d, stderr %q, want exit 0 and %q", code, stderr, want)
 	}
 }
