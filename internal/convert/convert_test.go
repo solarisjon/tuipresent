@@ -1,6 +1,10 @@
 package convert_test
 
 import (
+	"bytes"
+	"image"
+	"image/png"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -417,5 +421,186 @@ New
 `
 	if got != want {
 		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestHiddenSlidesAreSkippedWithTheirNotes(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("One")
+	d.AddSlide("titleOnly").Title("Backup").Hide().Notes(pptxtest.P("backup notes"))
+	d.AddSlide("titleOnly").Title("Three").Notes(pptxtest.P("notes three"))
+
+	res := convertDeck(t, d, convert.Options{})
+
+	want := "One\n===\n\n<!-- end_slide -->\n\nThree\n===\n\n<!-- speaker_note:\nnotes three\n-->\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if res.Slides != 2 || res.Notes != 1 {
+		t.Errorf("Slides = %d, Notes = %d, want 2 and 1", res.Slides, res.Notes)
+	}
+	// The warning names the slide's position in the .pptx, which the skip shifts.
+	if len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], "slide 2: ") || !strings.Contains(res.Warnings[0], "hidden") {
+		t.Errorf("warnings = %q, want one 'slide 2: ... hidden ...'", res.Warnings)
+	}
+}
+
+func TestFootersAreIgnoredAndASlideWithOnlyNotesIsKept(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("With footers").
+		Placeholder(pptxtest.PH{Type: "dt", Idx: 10}, pptxtest.P("1/1/2024")).
+		Placeholder(pptxtest.PH{Type: "ftr", Idx: 11}, pptxtest.P("Confidential")).
+		Placeholder(pptxtest.PH{Type: "sldNum", Idx: 12}, pptxtest.P("1"))
+	d.AddSlide("titleOnly").Notes(pptxtest.P("only notes"))
+
+	res := convertDeck(t, d, convert.Options{})
+
+	want := "With footers\n===\n\n<!-- end_slide -->\n\n<!-- speaker_note:\nonly notes\n-->\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if res.Slides != 2 || res.Notes != 1 {
+		t.Errorf("Slides = %d, Notes = %d, want 2 and 1", res.Slides, res.Notes)
+	}
+}
+
+func TestChartsSmartArtAndObjectsAreSkippedWithAWarning(t *testing.T) {
+	frame := pptxtest.Frame{X: 914400, Y: 914400, W: 4572000, H: 2743200}
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Figures").Add(
+		pptxtest.GraphicFrame(frame, pptxtest.ChartURI),
+		pptxtest.GraphicFrame(frame, pptxtest.DiagramURI),
+		pptxtest.TextBox(frame, pptxtest.P("kept")))
+
+	res := convertDeck(t, d, convert.Options{})
+
+	if want := "Figures\n===\n\nkept\n"; res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], "chart") || !strings.Contains(res.Warnings[1], "SmartArt") ||
+		!strings.HasPrefix(res.Warnings[0], "slide 1: ") {
+		t.Errorf("warnings = %q, want 'slide 1: ... chart ...' then '... SmartArt ...'", res.Warnings)
+	}
+}
+
+func TestTablesBecomePipeTablesWithTheFirstRowAsHeader(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Results").Add(pptxtest.Table(pptxtest.Frame{X: 914400, Y: 914400, W: 6000000, H: 1828800},
+		pptxtest.Row("Region", "Q2", "Q3"),
+		pptxtest.Row("EMEA", "10", "12"),
+		[]pptxtest.Cell{
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("APAC | ANZ")}},
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.P("multi"), pptxtest.P("line")}},
+			{HMerge: true},
+		},
+		[]pptxtest.Cell{
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.Runs(pptxtest.Run{Text: "site", Link: "https://x.com"})}},
+			{Paragraphs: []pptxtest.Paragraph{pptxtest.Runs(pptxtest.Run{Text: "bold", Bold: true})}},
+		}))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := `Results
+===
+
+| Region | Q2 | Q3 |
+|---|---|---|
+| EMEA | 10 | 12 |
+| APAC &#124; ANZ | multi line |  |
+| site | **bold** |  |
+`
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// pngBytes is a valid PNG; seed varies the pixel so two images differ.
+func pngBytes(seed uint8) []byte {
+	img := image.NewGray(image.Rect(0, 0, 1, 1))
+	img.Pix[0] = seed
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		panic(err)
+	}
+	return b.Bytes()
+}
+
+// emfBytes is enough of an EMF header to be recognised as one.
+func emfBytes() []byte {
+	b := make([]byte, 88)
+	b[0] = 1
+	copy(b[40:], " EMF")
+	return b
+}
+
+func TestPicturesAreWrittenOnceAndSizedByTheirFrame(t *testing.T) {
+	logo, other, emf := pngBytes(1), pngBytes(2), emfBytes()
+	d := pptxtest.New()
+	mEMF, mLogo, mOther := d.Media("diagram.emf", emf), d.Media("logo.png", logo), d.Media("other.png", other)
+	d.AddSlide("obj").Title("Architecture").
+		Placeholder(pptxtest.PH{Idx: 1}, pptxtest.P("")). // an empty placeholder is not text
+		Add(
+			pptxtest.PicturePlaceholder(pptxtest.PH{Idx: 2}, "Architecture diagram: A -> B", mEMF),
+			pptxtest.Picture(pptxtest.Frame{X: 0, Y: 0, W: 1500000, H: 1000000}, "Company logo", mLogo),
+			pptxtest.Picture(pptxtest.Frame{X: 0, Y: 0, W: 1500000, H: 1000000}, "", mOther))
+	d.AddSlide("titleOnly").Title("Icons").Add(
+		pptxtest.Picture(pptxtest.Frame{X: 0, Y: 0, W: 600000, H: 600000}, "Icon", mLogo),
+		pptxtest.Picture(pptxtest.Frame{X: 0, Y: 0, W: 12192000, H: 6858000}, "Wide", mOther))
+
+	res := convertDeck(t, d, convert.Options{AssetsDir: "deck_assets"})
+
+	want := `Architecture
+===
+
+![](deck_assets/image01.emf)
+
+![image:width:12%](deck_assets/image02.png)
+
+![image:width:12%](deck_assets/image03.png)
+
+<!-- end_slide -->
+
+Icons
+===
+
+![image:width:10%](deck_assets/image02.png)
+
+![image:width:100%](deck_assets/image03.png)
+`
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	wantAssets := []convert.Asset{{Name: "image01.emf", Data: emf}, {Name: "image02.png", Data: logo}, {Name: "image03.png", Data: other}}
+	if !reflect.DeepEqual(res.Assets, wantAssets) {
+		t.Errorf("assets = %v, want %v", names(res.Assets), names(wantAssets))
+	}
+	if len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], "slide 1: ") || !strings.Contains(res.Warnings[0], "image01.emf") {
+		t.Errorf("warnings = %q, want one 'slide 1: ... image01.emf ...'", res.Warnings)
+	}
+}
+
+func names(as []convert.Asset) []string {
+	var out []string
+	for _, a := range as {
+		out = append(out, a.Name)
+	}
+	return out
+}
+
+func TestAnImageOfUnknownFormatIsKeptAsABinFile(t *testing.T) {
+	d := pptxtest.New()
+	m := d.Media("scan.dat", []byte("not any image format we know"))
+	d.AddSlide("titleOnly").Title("Scan").Add(pptxtest.Picture(pptxtest.Frame{X: 0, Y: 0, W: 6096000, H: 3000000}, "A scan", m))
+
+	res := convertDeck(t, d, convert.Options{AssetsDir: "d_assets"})
+
+	if want := "Scan\n===\n\n![image:width:50%](d_assets/image01.bin)\n"; res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if len(res.Assets) != 1 || res.Assets[0].Name != "image01.bin" {
+		t.Errorf("assets = %v, want image01.bin", names(res.Assets))
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "image01.bin") {
+		t.Errorf("warnings = %q, want one naming image01.bin", res.Warnings)
 	}
 }

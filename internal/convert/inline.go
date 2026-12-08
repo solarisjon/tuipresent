@@ -30,8 +30,10 @@ var markers = strings.NewReplacer(
 // inlineMarkdown writes a paragraph's runs as one line of markdown: bold,
 // italic and strikethrough markers sit against the text they wrap, with any
 // whitespace at the edges of a formatted stretch left outside them, and a line
-// break is a space (tuipresent has no hard line breaks).
-func inlineMarkdown(para pptx.Paragraph, escape func(string) string) string {
+// break is a space (tuipresent has no hard line breaks). With links false a
+// link is written as its text only: glamour turns a link in a table cell into a
+// footnote row.
+func inlineMarkdown(para pptx.Paragraph, escape func(string) string, links bool) string {
 	var b strings.Builder
 	var dests []string
 	for _, g := range linkGroups(para.Runs) {
@@ -51,7 +53,7 @@ func inlineMarkdown(para pptx.Paragraph, escape func(string) string) string {
 		}
 		text := inner.String()
 		core := strings.TrimFunc(text, unicode.IsSpace)
-		if g.link == "" || core == "" {
+		if g.link == "" || core == "" || !links {
 			b.WriteString(text)
 			continue
 		}

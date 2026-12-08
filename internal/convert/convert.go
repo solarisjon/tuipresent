@@ -2,6 +2,8 @@ package convert
 
 import (
 	"fmt"
+	"math"
+	"path"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -42,8 +44,12 @@ type Result struct {
 func Deck(p *pptx.Presentation, opt Options) (Result, error) {
 	var res Result
 	var chunks []string
-	c := &converter{res: &res}
+	c := &converter{res: &res, p: p, opt: opt, assets: map[pptx.ImageRef]string{}}
 	for i, s := range p.Slides {
+		if s.Hidden {
+			c.warn(i+1, "hidden slide skipped")
+			continue
+		}
 		chunk, notes := c.slideChunk(s, i+1)
 		chunks = append(chunks, chunk)
 		res.Slides++
@@ -69,7 +75,50 @@ func frontMatter(theme string) string {
 }
 
 // converter carries what a conversion collects as it goes.
-type converter struct{ res *Result }
+type converter struct {
+	res    *Result
+	p      *pptx.Presentation
+	opt    Options
+	assets map[pptx.ImageRef]string // image part -> file name, once it is written
+}
+
+// drawable are the image formats tuipresent can show.
+var drawable = map[string]bool{"png": true, "jpg": true, "gif": true}
+
+// pictureBlock is the image line for a picture, or "" if it has no image to
+// show. Each image part becomes one asset, numbered in order of first use. The
+// width comes from the picture's frame on the slide, as a share of the slide's
+// width, so a small icon stays small; a picture that inherits its frame from the
+// layout has none, and is drawn as large as the slide allows.
+func (c *converter) pictureBlock(sh pptx.Shape, n int) string {
+	if sh.Picture == nil || sh.Picture.Ref == "" {
+		c.warn(n, "picture skipped; its image is missing from the file")
+		return ""
+	}
+	name, ok := c.assets[sh.Picture.Ref]
+	if !ok {
+		data, ext, err := c.p.Image(sh.Picture.Ref)
+		if err != nil {
+			c.warn(n, "picture skipped; its image could not be read: %v", err)
+			return ""
+		}
+		if ext == "other" {
+			ext = "bin"
+		}
+		name = fmt.Sprintf("image%02d.%s", len(c.res.Assets)+1, ext)
+		c.assets[sh.Picture.Ref] = name
+		c.res.Assets = append(c.res.Assets, Asset{Name: name, Data: data})
+		if !drawable[ext] {
+			c.warn(n, "%s is not a PNG, JPEG or GIF; tuipresent shows it as a labelled box", name)
+		}
+	}
+	alt := ""
+	if sh.HasFrame {
+		pct := min(max(int(math.Round(sh.Frame.Width*100)), 10), 100)
+		alt = fmt.Sprintf("image:width:%d%%", pct)
+	}
+	return "![" + alt + "](" + path.Join(c.opt.AssetsDir, name) + ")"
+}
 
 // warn records a warning for the slide at position n in the .pptx.
 func (c *converter) warn(n int, format string, args ...any) {
@@ -107,6 +156,16 @@ func (c *converter) slideChunk(s pptx.Slide, n int) (string, bool) {
 			for _, para := range sh.Paragraphs {
 				body(EscapeBody(paragraphText(para)))
 			}
+		case pptx.ShapePicture:
+			if line := c.pictureBlock(sh, n); line != "" {
+				body(line)
+			}
+		case pptx.ShapeTable:
+			if sh.Table != nil && len(sh.Table.Rows) > 0 {
+				body(tableBlock(sh.Table))
+			}
+		case pptx.ShapeSkipped:
+			c.warn(n, "%s skipped; tuipresent cannot show it", sh.SkipReason)
 		case pptx.ShapeBody, pptx.ShapeObject, pptx.ShapeTextBox:
 			if first, inColumns := cols.at(i); inColumns {
 				if first {
@@ -153,7 +212,7 @@ func textBlocks(paras []pptx.Paragraph) []string {
 	var blocks []string
 	var list listWriter
 	for _, para := range paras {
-		text := inlineMarkdown(para, EscapeBody)
+		text := inlineMarkdown(para, EscapeBody, true)
 		switch {
 		case strings.TrimSpace(text) == "":
 		case para.Bullet.Kind != pptx.BulletNone:
@@ -239,4 +298,32 @@ func hasText(sh pptx.Shape) bool {
 		}
 	}
 	return false
+}
+
+// tableBlock writes a table as a pipe table whose first row is the header. The
+// paragraphs of a cell are joined by a space, and a cell merged into another is
+// empty.
+func tableBlock(t *pptx.Table) string {
+	width := 0
+	for _, row := range t.Rows {
+		width = max(width, len(row))
+	}
+	var lines []string
+	for r, row := range t.Rows {
+		cells := make([]string, width)
+		for i, cell := range row {
+			var parts []string
+			for _, para := range cell.Paragraphs {
+				if text := inlineMarkdown(para, EscapeCell, false); text != "" {
+					parts = append(parts, text)
+				}
+			}
+			cells[i] = strings.Join(parts, " ")
+		}
+		lines = append(lines, "| "+strings.Join(cells, " | ")+" |")
+		if r == 0 {
+			lines = append(lines, "|"+strings.Repeat("---|", width))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
