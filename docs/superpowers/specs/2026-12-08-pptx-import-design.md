@@ -73,11 +73,11 @@ Shapes are emitted in `spTree` order, with the title hoisted to the top.
 |---|---|
 | `title`, `ctrTitle` | setext title (`text` newline `===`) |
 | `subTitle` | `<!-- subtitle: ... -->` if one paragraph of at most 72 cells, else a paragraph. Never bulleted. |
-| `body`, `obj` paragraphs | bullet list unless the resolved bullet is none. Nested by the width of the parent's marker plus one space (2 for `*`, 3 for `1.`), with the level clamped to the previous level plus one. `buAutoNum` becomes `1.`; alpha and roman styles flatten to `1.`; `startAt` is kept. |
+| `body`, `obj` paragraphs | bullet list unless the resolved bullet is none. Nested by the width of the parent's marker plus one space (2 for `*`, 3 for `1.`), with the level clamped to the previous level plus one. Bullets are written `* `. `buAutoNum` becomes numbered items written with explicit, incrementing numbers starting at `startAt` (default 1), so a list continues across nested items and restarts when `startAt` changes; alpha and roman styles flatten to `N.`. A list ends at a paragraph without a bullet, and lists of different kinds (ordered, bullet) are separated by a blank line. |
 | title layout (`ctrTitle`), `secHead` layout | `<!-- jump_to_middle -->` |
 | two body placeholders in a `twoObj`, `twoTxTwoObj` or `comparison` layout | `column_layout: [1, 1]`; otherwise the bodies follow each other (two body placeholders otherwise merge into one list) |
-| free text box | paragraph(s) |
-| table (`a:tbl`) | pipe table; row 0 is the header; the paragraphs of a cell joined by a space; merged cells empty; `\|` escaped |
+| free text box | paragraph(s); a paragraph with an explicit bullet is a list item like any other (only inherited bullets depend on the placeholder) |
+| table (`a:tbl`) | pipe table; row 0 is the header; the paragraphs of a cell joined by a space; merged cells empty; a pipe in a cell is escaped (5.7) |
 | picture | image line (5.6) |
 | `dt`, `ftr`, `sldNum` placeholders | skipped |
 | other `graphicFrame` (chart, SmartArt, OLE) | skipped, one warning |
@@ -123,8 +123,8 @@ Always the multi-line form (`<!-- speaker_note:`, text, `-->`). Notes use the bo
 - PNG, JPEG, GIF: written as they are.
 - SVG: PowerPoint stores a PNG fallback in `a:blip r:embed` and the SVG in `asvg:svgBlip`. Use the PNG.
 - EMF, WMF, TIFF, BMP, WebP, HEIC: the file is written, referenced, and a warning issued (`sips` and `rsvg-convert` fail on EMF and WMF; only `soffice` converts them, as an uncropped page). tuipresent shows a labelled box for an image it cannot decode.
-- Line: `![image:width:N%](deck_assets/image01.png)` where N is the picture's frame width over the slide width, rounded, from 10 to 100. Without it a 0.6-inch icon scales to about 19 rows and pushes the text off the slide. The width attribute replaces the alt text in the label (tuipresent §9.3), so alt text is not carried over; an undecodable image is labelled with its file name.
-- The same part referenced twice is written once.
+- Line: `![image:width:N%](deck_assets/image01.png)` where N is the picture's frame width over the slide width, rounded, from 10 to 100. A picture whose frame is not on the slide (a picture placeholder that inherits its frame from the layout) gets no width attribute and an empty alt. Without the attribute a 0.6-inch icon scales to about 19 rows and pushes the text off the slide. The width attribute replaces the alt text in the label (tuipresent §9.3), so alt text is not carried over; an undecodable image is labelled with its file name.
+- The same part referenced twice, even from different slides, is written once. Files are numbered in order of first reference across the deck (`image01`, `image02`, ...), and the reference path is `Options.AssetsDir` plus the file name, relative to the deck.
 
 ### 5.7 Escaping
 
@@ -155,9 +155,9 @@ The table is the required behavior, not the exact list: the oracle is the fuzz t
 Per slide, in this order, separated by blank lines:
 
 1. `<!-- jump_to_middle -->` if centered.
-2. The setext title, if any.
+2. The setext title, if any: the escaped title, then a line of `===`.
 3. `<!-- subtitle: ... -->` if any.
-4. Body blocks: paragraphs, lists, tables, images, and `column_layout` groups. A column row is `column_layout`, a `column: N` line per cell, then `reset_layout`. Between two consecutive rows goes a spacer paragraph containing `&#8203;`, which keeps row alignment (verified in R2). At most 4 columns per row.
+4. Body blocks: paragraphs, lists, tables, images, and `column_layout` groups. A column row is `column_layout`, a `column: N` line per cell, then `reset_layout`, which is written only when more body content or another row follows on the slide. Between two consecutive rows goes a spacer paragraph containing `&#8203;`, which keeps row alignment (verified in R2). At most 4 columns per row.
 5. The speaker note, if any.
 
 Slides are joined with `<!-- end_slide -->`. Every directive is on its own line, surrounded by blank lines, so adjacent paragraphs never merge into one (tuipresent §6.6).
@@ -173,7 +173,7 @@ A mismatch means the escaper or the assembler has a bug (typically an unescaped 
 
 Then the same overflow measurement `-check` uses, at `-w` x `-h` (default 100x30), reports `slide N: overflows` lines as warnings. They never change the exit code; they tell the user which slides need a trim.
 
-Warnings are `slide N: text` lines, sorted by slide. Every refusal in 5.3 and every skip in 5.2, 5.4 and 5.6 produces exactly one.
+Warnings are `slide N: text` lines, sorted by slide. N is the slide's 1-based position in the .pptx, hidden slides included, which is not always its position in the deck. Every refusal in 5.3 and every skip in 5.2, 5.4 and 5.6 produces exactly one.
 
 ## 8. Testing
 
