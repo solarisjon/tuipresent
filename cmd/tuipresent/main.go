@@ -41,8 +41,8 @@ func main() {
 	dump := flag.Bool("dump", false, "print every frame to stdout and exit")
 	runExec := flag.Bool("exec", false, "with -check or -dump: run +exec blocks first so their output is measured and shown")
 	check := flag.Bool("check", false, "report slides that overflow a -w x -h screen and exit non-zero if any do")
-	dw := flag.Int("w", 100, "width for -dump")
-	dh := flag.Int("h", 30, "height for -dump")
+	dw := flag.Int("w", 100, "width for -dump and -check; with -import, the screen width the overflow warnings are measured at")
+	dh := flag.Int("h", 30, "height for -dump and -check; with -import, the screen height the overflow warnings are measured at")
 	start := flag.Int("slide", 1, "slide to start on (1-based)")
 	trans := flag.String("transition", "", "default transition: slide|wipe|cover|dissolve|none")
 	watch := flag.Bool("watch", true, "reload the deck automatically when the file changes")
@@ -53,22 +53,23 @@ func main() {
 	resume := flag.Bool("resume", true, "tell the terminal how to reopen the deck on the current slide after a restart (OSC 7577, Rex); -resume=false turns it off")
 	links := flag.String("links", "auto", "clickable links (OSC 8): auto|on|off (-dump and -check never emit them)")
 	images := flag.String("images", "auto", "image drawing: auto|kitty|sixel|iterm2|blocks|off (-dump and -check always use blocks unless off)")
-	themeName := flag.String("theme", "", "theme name or theme file (.yaml), overriding front matter; see -themes")
+	themeName := flag.String("theme", "", "theme name or theme file (.yaml), overriding front matter; see -themes; with -import, written into the deck's front matter")
 	themeBg := flag.String("background", "", "terminal|paint: paint the theme background into every cell, overriding front matter")
 	listThemes := flag.Bool("themes", false, "list the built-in themes with a color swatch and exit")
 	export := flag.String("export", "", "share the deck: tape (write a VHS tape), vhs (record it) or freeze (one image per slide); see -out, -format, -dry-run")
-	exportOut := flag.String("out", "", "with -export: tape file (tape) or output directory (vhs, freeze)")
+	exportOut := flag.String("out", "", "with -export: tape file (tape) or output directory (vhs, freeze); with -import: the deck to write (default: the .pptx's name with .md, in the current directory)")
 	exportFormat := flag.String("format", "", "with -export: gif|mp4|webm (tape, vhs; default gif) or png|svg (freeze; default png)")
-	dryRun := flag.Bool("dry-run", false, "with -export: print what would be written and run, touching nothing")
+	dryRun := flag.Bool("dry-run", false, "with -export: print what would be written and run, touching nothing; with -import: print what would be written, touching nothing")
 	dwell := flag.Duration("dwell", 0, "with -export tape|vhs: time to rest on every slide and step (default: by amount of text)")
 	showVersion := flag.Bool("version", false, "print the version, commit, build date and Go version, then exit")
 	installSkillFlag := flag.Bool("install-skill", false, "install the agent skill (SKILL.md and references/) for Claude Code, pi, Codex, OpenCode or Crush; see -agent, -skill-dir, -force")
 	skillAgent := flag.String("agent", "", "with -install-skill: the agents to install for, comma-separated: claude, pi, codex, opencode, crush, or all (default claude)")
 	skillTarget := flag.String("skill-dir", "project", "with -install-skill: project (.claude/skills or .agents/skills in this directory), user (the same under your home directory) or a directory")
 	printSkill := flag.Bool("print-skill", false, "print the agent skill's SKILL.md to stdout and exit")
-	force := flag.Bool("force", false, "with -install-skill: overwrite existing skill files")
+	importPptx := flag.Bool("import", false, "convert a PowerPoint .pptx into a deck and exit; see -out, -theme, -force, -dry-run, -w, -h")
+	force := flag.Bool("force", false, "with -install-skill: overwrite existing skill files; with -import: overwrite an existing deck and assets directory")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: tuipresent [flags] deck.md\n       tuipresent -themes\n       tuipresent -version\n       tuipresent -install-skill [-agent claude,pi,codex,opencode,crush|all] [-skill-dir project|user|DIR] [-force]\n       tuipresent -print-skill\n")
+		fmt.Fprintf(os.Stderr, "usage: tuipresent [flags] deck.md\n       tuipresent -themes\n       tuipresent -version\n       %s\n       tuipresent -install-skill [-agent claude,pi,codex,opencode,crush|all] [-skill-dir project|user|DIR] [-force]\n       tuipresent -print-skill\n", importUsage)
 		flag.PrintDefaults()
 	}
 	paths, _ := parseArgs(flag.CommandLine, os.Args[1:]) // flag.CommandLine exits on a bad flag
@@ -79,6 +80,13 @@ func main() {
 	if *listThemes {
 		printThemes(os.Stdout)
 		return
+	}
+	if *importPptx {
+		// Before -install-skill and -print-skill, so that runImport reports
+		// their combination with -import as the usage error it is.
+		os.Exit(runImport(importOpts{paths: paths, out: *exportOut, theme: *themeName, force: *force, dryRun: *dryRun, w: *dw, h: *dh,
+			check: *check, dump: *dump, notes: *notesView, installSkill: *installSkillFlag, printSkill: *printSkill, export: *export},
+			os.Stdout, os.Stderr))
 	}
 	if *installSkillFlag || *printSkill {
 		os.Exit(runSkillCmd(*installSkillFlag, *printSkill, *skillTarget, *skillAgent, *force, os.Stdout, os.Stderr))

@@ -21,6 +21,7 @@ Every command-line flag, key, front-matter key, theme, directive and layout numb
 - [Transitions](#transitions)
 - [Pause fade](#pause-fade)
 - [Sharing and export](#sharing-and-export)
+- [Importing from PowerPoint](#importing-from-powerpoint)
 - [Layout](#layout)
 - [Timings](#timings)
 
@@ -31,15 +32,16 @@ tuipresent [flags] deck.md
 tuipresent -themes
 tuipresent -install-skill [-agent claude,pi,codex,opencode,crush|all] [-skill-dir project|user|DIR] [-force]
 tuipresent -print-skill
+tuipresent -import deck.pptx [-out DECK.md] [-theme NAME] [-force] [-dry-run] [-w N] [-h N]
 ```
 
-Exactly one deck file is required (except with `-themes`, `-version`, `-install-skill` and `-print-skill`). Flags may come before or after the deck (`tuipresent deck.md -theme nord`); a bare `--` ends them. Boolean flags take `-flag` or `-flag=false`.
+Exactly one deck file is required (except with `-themes`, `-version`, `-install-skill` and `-print-skill`); with `-import` it is the `.pptx` to convert. Flags may come before or after the deck (`tuipresent deck.md -theme nord`); a bare `--` ends them. Boolean flags take `-flag` or `-flag=false`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-slide N` | `1` | Slide to start on, 1-based. The generated cover counts as slide 1. Out-of-range values are clamped. |
 | `-transition KIND` | | Default transition: `slide`, `wipe`, `cover`, `dissolve`, `none`. Overrides front matter `transition`; per-slide directives still win. An unknown kind acts as `slide` and warns. Still applies after a reload. |
-| `-theme NAME` | | Render in this theme instead of the front matter's: a built-in name (or alias) or a `.yaml`/`.yml` theme file. Replaces the deck's theme name, path and inline overrides but keeps its `background` setting. Still applies after a reload. |
+| `-theme NAME` | | Render in this theme instead of the front matter's: a built-in name (or alias) or a `.yaml`/`.yml` theme file. Replaces the deck's theme name, path and inline overrides but keeps its `background` setting. Still applies after a reload. With `-import`: written as `theme:` in the converted deck's front matter. |
 | `-background MODE` | | `paint` draws every cell on the theme's background; `terminal` uses the terminal's own. Overrides front matter. Any other value is a usage error. |
 | `-version` | `false` | Print `tuipresent v1.0.0-rc1 (commit abc1234, built 2026-..., go1.27.4)` and exit; no deck needed. Release builds inject the version with `-ldflags "-X main.version=..."`; without it the version is `dev` (or the module version under `go install pkg@version`) and the commit and date come from the build's embedded VCS info when there is any. |
 | `-themes` | | Print the built-in theme names, each marked `light` or `dark` with a one-line color swatch, and exit. |
@@ -53,19 +55,20 @@ Exactly one deck file is required (except with `-themes`, `-version`, `-install-
 | `-images MODE` | `auto` | `auto`: kitty graphics in kitty/ghostty, the iTerm2 protocol in iTerm2/WezTerm, sixel in foot (never inside tmux/screen), half-blocks elsewhere. `kitty`, `iterm2`, `sixel`: force that protocol. `blocks`: force truecolor half-blocks. `off`: draw a `[image: alt]` box. `-dump` and `-check` always use half-blocks unless `off`. |
 | `-check` | `false` | Report slides that overflow a `-w` x `-h` screen, then exit. No TTY needed. |
 | `-dump` | `false` | Print every slide at every pause step to stdout, then exit. No TTY needed. |
-| `-w W` | `100` | Screen width for `-check` and `-dump` |
-| `-h H` | `30` | Screen height for `-check` and `-dump` |
+| `-w W` | `100` | Screen width for `-check` and `-dump`; with `-import`, for the overflow check run on the converted deck |
+| `-h H` | `30` | Screen height for `-check` and `-dump`; with `-import`, for the overflow check run on the converted deck |
 | `-exec` | `false` | With `-check`, `-dump` or `-export freeze`: run every `+exec` block first, so its output is measured and shown. With `-export tape` or `vhs`: the recording presses `e` on slides with exec blocks. Executes the deck's code. |
 | `-export MODE` | | Share the deck: `tape` (print or write a VHS tape), `vhs` (write the tape and run `vhs`) or `freeze` (one image per slide via `freeze`). See [Sharing and export](#sharing-and-export). Cannot be combined with `-check`, `-dump` or `-notes`. |
-| `-out PATH` | | With `-export`: the `.tape` file (`tape`, default stdout) or the output directory (`vhs`: `<deck>-recording`; `freeze`: `<deck>-slides`). |
+| `-out PATH` | | With `-export`: the `.tape` file (`tape`, default stdout) or the output directory (`vhs`: `<deck>-recording`; `freeze`: `<deck>-slides`). With `-import`: the output deck, default `<input stem>.md` in the current directory. |
 | `-format FMT` | | With `-export`: `gif` (default), `mp4` or `webm` for `tape` and `vhs`; `png` (default) or `svg` for `freeze`. |
-| `-dry-run` | `false` | With `-export`: print the tape or the `freeze` commands and write and run nothing. Needs neither tool installed. |
+| `-dry-run` | `false` | With `-export`: print the tape or the `freeze` commands and write and run nothing. Needs neither tool installed. With `-import`: print what would be written and touch nothing. |
 | `-install-skill` | `false` | Write the agent skill (`SKILL.md` plus `references/GUIDE.md`, `LANGUAGE.md`, `EXAMPLES.md`, `frontmatter.schema.json`) into the skill directory and exit; no deck needed. The files are built into the binary. Never overwrites without `-force`, never writes through a symlink. See [Working with an agent](../../README.md#working-with-an-agent). |
 | `-agent LIST` | `claude` | With `-install-skill`: the agents to install for, comma-separated, or `all`: `claude`, `pi`, `codex`, `opencode`, `crush`. Claude Code gets `.claude/skills/tuipresent-deck`; the others read the shared `.agents/skills/tuipresent-deck` and share one copy. Nothing is written unless every directory can be. An unknown agent, or `-agent` with a `-skill-dir` directory, is a usage error (exit 2). See [Working with an agent](../../README.md#working-with-an-agent). |
 | `-skill-dir WHERE` | `project` | With `-install-skill`: `project` (the current directory) or `user` (your home directory), each holding `.claude/skills/tuipresent-deck` and/or `.agents/skills/tuipresent-deck` as `-agent` says; or a directory, which becomes the skill directory itself and should be named `tuipresent-deck` (anything else prints a warning: Crush skips a skill whose name does not match its directory). |
-| `-force` | `false` | With `-install-skill`: replace existing skill files (regular files only). |
+| `-force` | `false` | With `-install-skill`: replace existing skill files (regular files only). With `-import`: overwrite an existing output deck and assets; only the files the import writes are replaced, and nothing is ever deleted. |
 | `-print-skill` | `false` | Print the skill's `SKILL.md` to stdout and exit, for agent runtimes that take a single instruction file. Doc paths point at `references/`; install with `-install-skill` to get those files too. |
 | `-dwell D` | auto | With `-export tape` or `vhs`: rest D (such as `3s`) on every slide and step instead of 2 s plus 100 ms per word (at most 10 s per slide, at least 1 s per step). |
+| `-import` | | Convert the `.pptx` file given as the input into a tuipresent deck, then exit. Writes `DECK.md` and the images it uses to `<output stem>_assets/`; presents nothing. Cannot be combined with `-check`, `-dump`, `-export`, `-notes`, `-install-skill` or `-print-skill` (usage error, exit 2). Uses `-out`, `-theme`, `-force`, `-dry-run`, `-w` and `-h` as their rows say. See [Importing from PowerPoint](#importing-from-powerpoint). |
 
 `-check` output and exit status:
 
@@ -81,6 +84,8 @@ deck.md: slide 4 overflows 100x30 by 3 rows, 0 cols   exit 1 (one line per slide
 ```
 
 Exit statuses: `0` success; `1` when the deck can't be read or parsed, its custom theme is invalid, or `-check` found an overflow; `2` for a usage error (no deck, more than one, unknown `-images` mode, bad `-background`, bad `-export` mode or `-format`).
+
+`-import` has its own statuses, listed under [Importing from PowerPoint](#importing-from-powerpoint).
 
 ## Warnings and errors
 
@@ -508,6 +513,71 @@ The `-notes` view is not resumed.
 - Freeze images show each slide fully revealed, in the theme painted into every cell (`-background paint`, unless you set `-background`), from the same frame `-dump` prints. Freeze has no PDF output: combine the PNGs (`magick slides/slide-*.png deck.pdf`).
 - File names are `slide-NN-` + the title reduced to `a-z0-9-` (40 characters at most; none for an untitled slide). Writes only happen inside the out directory and never through a symlink or over a directory.
 - A missing `vhs` or `freeze` prints an install hint and exits 1 before anything is written. `-dry-run` needs neither. Usage errors (unknown mode or format, a `-out` for `tape` not ending in `.tape`) exit 2.
+
+## Importing from PowerPoint
+
+`tuipresent -import deck.pptx` converts a PowerPoint file into an ordinary tuipresent deck and exits. The result is plain markdown in the language this reference describes; nothing in it needs the converter. For a walk-through see [Converting from PowerPoint](sharing.md#converting-from-powerpoint).
+
+The converter keeps text, lists, tables, pictures and speaker notes. It does not keep how the slides look. The part that guesses the layout of slides without placeholders is experimental (see below).
+
+| Item | Detail |
+|------|--------|
+| Command | `tuipresent -import deck.pptx [-out DECK.md] [-theme NAME] [-force] [-dry-run] [-w N] [-h N]` |
+| Deck | `DECK.md` from `-out`, else `<input stem>.md` in the current directory |
+| Images | `<output stem>_assets/` next to the deck, named `image01.png`, `image02.jpg` and so on. The deck refers to them by relative path. |
+| Front matter | Only `theme: NAME`, and only when `-theme` is given. No `title`, `author` or `date` is written, so there is no generated cover: the first slide is an ordinary slide. |
+| Existing files | An existing output file or assets directory is an error without `-force`. With `-force` only the files the import writes are replaced. Nothing is ever deleted. |
+| Write order | Images first, then the deck through a temporary file and a rename, so a failed import never leaves a half-written deck |
+| `-dry-run` | Prints what would be written and touches nothing |
+| stdout | One summary line: `wrote deck.md: 8 slides, 3 warnings, 2 images (deck_assets/)` |
+| stderr | One `slide N: message` line per warning |
+
+Exit statuses: `0` success (warnings are allowed); `1` the file cannot be converted, or the produced deck fails verification (below); `2` a usage error, including `-import` combined with `-check`, `-dump`, `-export`, `-notes`, `-install-skill` or `-print-skill`.
+
+**What is converted.** Slides are written in order and joined with `<!-- end_slide -->`.
+
+| PowerPoint | Deck |
+|------------|------|
+| Title | Setext title (`text`, then `===`) |
+| Subtitle | `<!-- subtitle: ... -->` if it is one paragraph of at most 72 cells, else a paragraph. Never a bullet. |
+| Body and content placeholders | A bullet list written with `* `, nested by level, unless the paragraph has no bullet. Numbered lists keep their numbers (starting at the list's start value); alphabetic and roman numbering becomes `1.`, `2.`. |
+| Title slide and section header layouts | `<!-- jump_to_middle -->` |
+| Two body placeholders in a two-content or comparison layout (`twoObj`, `twoTxTwoObj`, `comparison`) | `column_layout: [1, 1]` with a `column: N` per body. In other layouts the bodies follow each other. |
+| Text box | One paragraph per PowerPoint paragraph; a paragraph with an explicit bullet is a list item |
+| Table | Pipe table; the first row is the header; the paragraphs of a cell are joined by a space; merged cells are empty |
+| Picture | An image line (see Images below) |
+| Speaker notes | One multi-line `speaker_note` per slide, paragraphs separated by blank lines |
+| Bold, italic, strikethrough | `**`, `*`, `~~` |
+| Hyperlink | `[text](url)` for an external link; plain text for a link inside the presentation |
+| Line break inside a paragraph | A space (decks have no hard line breaks) |
+
+Text is escaped so that characters with a meaning in markdown or in tuipresent show as typed. Expect numeric entities such as `&#42;` for a `*`, and `&amp;`, `&lt;` and `&gt;`, in the converted deck. They are ordinary markdown; leave them. In a title or subtitle a backslash is used instead.
+
+**What is not converted.** Fonts, colors, shapes, gradients, animations and slide transitions are dropped. The PowerPoint theme is not turned into a tuipresent theme: pass `-theme` to pick one. A converted deck is plain and editable, not a copy of the original look.
+
+| Case | Result |
+|------|--------|
+| Chart, SmartArt or OLE object | Skipped, one warning. Video is not converted either. |
+| Hidden slide | Skipped, with a warning. Its speaker notes go with it. There is no option to include hidden slides. |
+| Footer, date and slide-number placeholders | Skipped |
+| Empty title | An untitled slide, one warning. The slide's text is never promoted to a title. |
+| Title longer than 72 cells | Titles never wrap and would overflow, so it becomes a bold paragraph and the slide is untitled. One warning. |
+| Slide with only speaker notes | Kept as a blank slide that carries the notes |
+| Picture alt text | Not kept; see Images |
+| No slides left to convert | Fails with `no slides to convert` |
+| Legacy `.ppt`, Strict OOXML, password-protected file | Refused with an error. For Strict OOXML the message is `Strict OOXML is not supported; save as a regular .pptx`. |
+
+**Images.** PNG, JPEG and GIF are written as they are. A picture stored as SVG is written as the PNG fallback PowerPoint keeps with it. EMF, WMF, TIFF, BMP, WebP and HEIC are written and referenced, with a warning; tuipresent cannot draw them and shows a labelled box (see [Images](#images)), so convert the file to PNG and change the path. An image line is `![image:width:N%](deck_assets/image01.png)`, where N is the picture's width as a percentage of the slide's, rounded, from 10 to 100. A picture whose position comes from its layout gets no width option and an empty alt text. The same picture used twice, even on two slides, is written once. Files are numbered in the order they are first used.
+
+**Slides without placeholders (experimental).** A slide with no text placeholder (other than footer, date and slide number) is converted by a layout-guessing layer; a deck can mix both kinds. It reads font sizes and positions to find a title, an eyebrow line above it, a subtitle, columns and cards, bullet markers and quote slides, and centers a slide whose text starts low. Its thresholds were fitted to one deck, made with PptxGenJS, and have not been tried on exports from Keynote, Canva or Google Slides: treat the result as a first draft. When it cannot decide, it does not guess: it writes the text as plain paragraphs in reading order and warns. It refuses on a title-size tie, columns that do not share a template or more than 4 clusters in a row, connector and diagram slides, charts (bar heights in decorative shapes are never read as data), multi-paragraph shapes with mixed sizes, overlapping text boxes, and any slide where a font size cannot be found. Slides that use placeholders go through a separate, simpler mapping. It was tested on small files built for the purpose and opened in LibreOffice, not PowerPoint, so differences are possible. Vertical and right-to-left text, merged table cells, and placeholder decks from Google Slides or Keynote have not been tested.
+
+**Warnings.** Each is a line `slide N: message` on stderr, sorted by slide. In a conversion warning N is the slide's position in the `.pptx`, counting hidden slides, so it can differ from the slide's position in the deck; run `-check` on the result for positions in the deck. Each case above that mentions a warning produces exactly one. After conversion the import also measures the converted deck as `-check` does, at `-w` by `-h` (default 100x30), and reports slides that overflow as `slide N: overflows ...` lines. Overflow lines never change the exit status; they tell you which slides to trim.
+
+**Verification.** Before writing, the import parses the markdown it produced and checks two things: the slide count equals the number of slides it emitted, and the number of slides with speaker notes is unchanged. A mismatch means a bug in the converter, usually an unescaped code fence or directive. The deck is still written, an `internal error` line says what differs and asks for a bug report, and the exit status is 1.
+
+**Limits.** The reader refuses a file that exceeds a safety limit, including 20,000 zip entries, 32 MiB for one XML part, 64 MiB for one image and 512 MiB read in total. Zip entry names are never used as file paths, and a relationship that points outside the package is rejected.
+
+**Not built.** Presenting a `.pptx` directly (`tuipresent deck.pptx`), an option to include hidden slides, converting unsupported image formats during the import, and deriving a tuipresent theme from the PowerPoint theme colors.
 
 ## Layout
 

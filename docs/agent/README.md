@@ -9,6 +9,7 @@ These files are for LLM agents that write, check or answer questions about tuipr
 1. **Writing a deck from a brief:** start with [docs/agent-skill/SKILL.md](../agent-skill/SKILL.md) (condensed, self-contained workflow and rules), then [docs/AGENT_GUIDE.md](../AGENT_GUIDE.md) (full workflow, verification steps, layout budget, design guidance, pre-handoff checklist). Consult LANGUAGE.md for any construct you are unsure about: the guide links to it instead of restating syntax.
 2. **Answering a precise question about the syntax or layout** (what does X parse to, how many rows does Y take, why did Z vanish): go straight to [LANGUAGE.md](LANGUAGE.md), then confirm with the matching case in [EXAMPLES.md](EXAMPLES.md).
 3. **Validating front matter in an editor or tool:** [frontmatter.schema.json](frontmatter.schema.json).
+4. **Starting from a PowerPoint file:** run `tuipresent -import deck.pptx`, then treat the result as an ordinary deck: verify it with AGENT_GUIDE.md §2 and fix what the warnings and `-check` report. What the converter writes and drops is in AGENT_GUIDE.md §3 ("Starting from a PowerPoint file") and LANGUAGE.md §15.14.
 
 ## Which file answers what
 
@@ -26,6 +27,7 @@ These files are for LLM agents that write, check or answer questions about tuipr
 | Theme names, aliases, palette keys, theme files, painting | LANGUAGE.md §2.5, §18 |
 | What does a construct actually look like on screen? | EXAMPLES.md (real `-dump` output at 80x24) |
 | Design advice: how many bullets, which theme or transition, when to pause? | AGENT_GUIDE.md §4, §6 |
+| What does `-import` write, what does it drop, which warnings and exit codes can it give? | LANGUAGE.md §15.14; AGENT_GUIDE.md §3 |
 
 ## Relationship between the docs
 
