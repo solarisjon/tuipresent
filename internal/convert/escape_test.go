@@ -89,6 +89,8 @@ func TestEscapeBodyEscapesLineStartMarkers(t *testing.T) {
 		{"deep heading", "### Heading", "&#35;## Heading"},
 		{"bullet dash", "- item", "&#45; item"},
 		{"bullet plus", "+ item", "&#43; item"},
+		{"quote", "> quote", "&gt; quote"},
+		{"callout", "> [!NOTE]", "&gt; &#91;!NOTE&#93;"},
 		{"lone dash", "-", "&#45;"},
 		{"lone hash", "#", "&#35;"},
 		{"hashtag", "#1 priority", "#1 priority"},
@@ -334,9 +336,10 @@ func TestEscapeTitleEscapesInlineSyntax(t *testing.T) {
 }
 
 // A title is a line of the deck before it is a title: at the start of a line
-// "<!--" opens a note or a directive and "![" an image, and anywhere a "-->"
-// can close a comment early. The "!" and the second ">" are escaped to stop
-// each (spec 5.7: "-->" becomes "--\>").
+// "<!--" opens a note or a directive and "![" an image, so the "!" is escaped.
+// Spec 5.7 also has "-->" become "--\>" wherever it stands. The oracle shows
+// the parser copes with a raw one in a subtitle argument, so this is the
+// spec's caution, kept because arrows in slide text are rare in titles.
 func TestEscapeTitleCannotBeTakenForADirectiveOrImage(t *testing.T) {
 	tests := []struct{ name, in, want string }{
 		{"note opener", "<!-- speaker_note: hidden", `<\!-- speaker_note: hidden`},

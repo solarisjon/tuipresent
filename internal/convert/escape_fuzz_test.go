@@ -65,6 +65,30 @@ func oracleContexts() []oracleContext {
 			rows:  func(want string) []string { return []string{"• BEFORE", "• " + want, "• AFTER"} },
 		},
 		{
+			name:  "nested list item",
+			slide: func(in string) string { return "* BEFORE\n  * " + EscapeBody(in) + "\n* AFTER" },
+			block: func(in string) string { return "* BEFORE\n  * " + EscapeBody(in) + "\n* AFTER" },
+			rows:  func(want string) []string { return []string{"• BEFORE", "• " + want, "• AFTER"} },
+		},
+		{
+			name:  "numbered item",
+			slide: func(in string) string { return "1. BEFORE\n2. " + EscapeBody(in) + "\n3. AFTER" },
+			block: func(in string) string { return "1. BEFORE\n2. " + EscapeBody(in) + "\n3. AFTER" },
+			rows:  func(want string) []string { return []string{"1. BEFORE", "2. " + want, "3. AFTER"} },
+		},
+		{
+			name:  "bold paragraph",
+			slide: func(in string) string { return "BEFORE\n\n**" + EscapeBody(strings.TrimSpace(in)) + "**\n\nAFTER" },
+			block: func(in string) string { return "BEFORE\n\n**" + EscapeBody(strings.TrimSpace(in)) + "**\n\nAFTER" },
+			rows:  func(want string) []string { return []string{"BEFORE", want, "AFTER"} },
+		},
+		{
+			name:  "link text",
+			slide: func(in string) string { return "BEFORE\n\n[" + EscapeBody(in) + "](https://example.com/x)\n\nAFTER" },
+			block: func(in string) string { return "BEFORE\n\n[" + EscapeBody(in) + "](https://example.com/x)\n\nAFTER" },
+			rows:  func(want string) []string { return []string{"BEFORE", want + " https://example.com/x", "AFTER"} },
+		},
+		{
 			name: "table cell",
 			slide: func(in string) string {
 				return "BEFORE\n\n| H |\n|---|\n| " + EscapeCell(in) + " |\n\nAFTER"
