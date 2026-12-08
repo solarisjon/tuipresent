@@ -1,6 +1,7 @@
 package convert_test
 
 import (
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -361,5 +362,37 @@ func TestTheRealSampleFileConvertsToTheWholeGolden(t *testing.T) {
 	}
 	if len(res.Warnings) != 0 {
 		t.Errorf("warnings = %q, want none", res.Warnings)
+	}
+}
+
+// With no font size anywhere (no sz, no default text style) nothing can be
+// guessed: every slide is refused with its own warning and keeps its text.
+func TestTheSampleDeckWithoutFontSizesIsRefusedSlideBySlide(t *testing.T) {
+	sc := scale{1, 1, 0} // a size of 0 writes no sz
+	d := sampleDeck(sc)
+	d.NoDefaultTextStyle = true
+	for n := 1; n <= 8; n++ {
+		addSample(d, n, sc, false)
+	}
+
+	res := convertDeck(t, d, convert.Options{})
+
+	if len(res.Warnings) != 8 {
+		t.Fatalf("warnings = %q, want one per slide", res.Warnings)
+	}
+	for i, w := range res.Warnings {
+		if want := fmt.Sprintf("slide %d: ", i+1); !strings.HasPrefix(w, want) || !strings.Contains(w, "font size") {
+			t.Errorf("warning %d = %q, want 'slide %d: ... font size ...'", i, w, i+1)
+		}
+	}
+	for _, guessed := range []string{"===", "<!-- subtitle", "<!-- column_layout", "<!-- jump_to_middle", "*“", "\n* "} {
+		if strings.Contains(res.Markdown, guessed) {
+			t.Errorf("markdown holds %q, a structure that was guessed:\n%s", guessed, res.Markdown)
+		}
+	}
+	for _, kept := range []string{"AGENDA", "What we’ll cover today", "“", "6.5 hrs", "jon.bowman&#64;company.com"} {
+		if !strings.Contains(res.Markdown, kept) {
+			t.Errorf("markdown lost %q", kept)
+		}
 	}
 }
