@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -564,5 +566,160 @@ func TestImportOverflowCheckUsesTheGivenScreenSize(t *testing.T) {
 	code, _, stderr = runIn(t, t.TempDir(), importOpts{paths: []string{in}, w: 100, h: 20})
 	if want := "slide 2: overflows 100x20 by 27 rows, 0 cols\n"; code != 0 || stderr != want {
 		t.Errorf("at 100x20: exit %d, stderr %q, want exit 0 and %q", code, stderr, want)
+	}
+}
+
+// A hidden slide is skipped by the converter, so a slide's position in the deck
+// is not its position in the .pptx. Every warning uses the number the user sees
+// in PowerPoint.
+func TestImportNumbersEveryWarningByPositionInThePptx(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("obj").Title("Short").Placeholder(pptxtest.PH{Idx: 1}, pptxtest.P("one"))
+	d.AddSlide("titleOnly").Title("Backup").Hide()
+	var items []pptxtest.Paragraph
+	for i := 1; i <= 40; i++ {
+		items = append(items, pptxtest.P("item "+strconv.Itoa(i)))
+	}
+	d.AddSlide("obj").Title("Long").Placeholder(pptxtest.PH{Idx: 1}, items...)
+	in := filepath.Join(t.TempDir(), "hidden.pptx")
+	if err := d.WriteFile(in); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runIn(t, t.TempDir(), importOpts{paths: []string{in}})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if !strings.Contains(stderr, "slide 2: hidden slide skipped") {
+		t.Errorf("stderr %q should say slide 2 was skipped", stderr)
+	}
+	if !strings.Contains(stderr, "slide 3: overflows 100x30 by 17 rows") || strings.Contains(stderr, "slide 2: overflows") {
+		t.Errorf("stderr %q should report the long list as slide 3 (its position in the .pptx), not slide 2 (its position in the deck)", stderr)
+	}
+	if want := "wrote hidden.md: 2 slides, 2 warnings\n"; stdout != want {
+		t.Errorf("stdout %q, want %q", stdout, want)
+	}
+}
+
+func TestImportNeverOverwritesItsInput(t *testing.T) {
+	in := twoSlides(t, "deck.pptx")
+	before, err := os.ReadFile(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, force := range []bool{false, true} {
+		code, stdout, stderr := runIn(t, t.TempDir(), importOpts{paths: []string{in}, out: in, force: force})
+
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "input") {
+			t.Errorf("force=%v: exit %d, stdout %q, stderr %q; want exit 1, nothing written, and a message naming the input", force, code, stdout, stderr)
+		}
+		if after, _ := os.ReadFile(in); !bytes.Equal(after, before) {
+			t.Fatalf("force=%v: the input .pptx was changed", force)
+		}
+	}
+}
+
+// pictureDeck is a one-slide deck with a single picture, and the picture's bytes.
+func pictureDeck(t *testing.T, name string) (path string, data []byte) {
+	t.Helper()
+	img := image.NewGray(image.Rect(0, 0, 1, 1))
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	d := pptxtest.New()
+	m := d.Media("logo.png", b.Bytes())
+	d.AddSlide("titleOnly").Title("Logo").Add(pptxtest.Picture(pptxtest.Frame{X: 0, Y: 0, W: 6096000, H: 3000000}, "Logo", m))
+	path = filepath.Join(t.TempDir(), name)
+	if err := d.WriteFile(path); err != nil {
+		t.Fatal(err)
+	}
+	return path, b.Bytes()
+}
+
+func TestImportWritesTheImagesNextToTheDeckAndCountsThem(t *testing.T) {
+	in, pngData := pictureDeck(t, "deck.pptx")
+	cwd := t.TempDir()
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}})
+
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if want := "wrote deck.md: 1 slide, 0 warnings, 1 image (deck_assets/)\n"; stdout != want {
+		t.Errorf("stdout %q, want %q", stdout, want)
+	}
+	got, err := os.ReadFile(filepath.Join(cwd, "deck_assets", "image01.png"))
+	if err != nil || !bytes.Equal(got, pngData) {
+		t.Errorf("deck_assets/image01.png: %v, want the picture's bytes", err)
+	}
+	md, _ := os.ReadFile(filepath.Join(cwd, "deck.md"))
+	if !strings.Contains(string(md), "![image:width:50%](deck_assets/image01.png)") {
+		t.Errorf("deck.md should reference the image by its relative path:\n%s", md)
+	}
+	if d, err := deck.Load(filepath.Join(cwd, "deck.md")); err != nil || len(d.Slides) != 1 {
+		t.Errorf("the written deck does not load: %v", err)
+	}
+}
+
+func TestImportRefusesAnExistingAssetsDirectoryAndForceReplacesOnlyItsOwnFiles(t *testing.T) {
+	in, pngData := pictureDeck(t, "deck.pptx")
+	cwd := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(cwd, "deck_assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(cwd, "deck_assets", "mine.txt")
+	stale := filepath.Join(cwd, "deck_assets", "image01.png")
+	if err := os.WriteFile(other, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runIn(t, cwd, importOpts{paths: []string{in}})
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "deck_assets") || !strings.Contains(stderr, "-force") {
+		t.Errorf("without -force: exit %d, stdout %q, stderr %q; want exit 1 naming deck_assets and -force", code, stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "deck.md")); err == nil {
+		t.Error("without -force: the deck was written anyway")
+	}
+	if got, _ := os.ReadFile(stale); string(got) != "old" {
+		t.Error("without -force: an existing image was touched")
+	}
+
+	code, _, stderr = runIn(t, cwd, importOpts{paths: []string{in}, force: true})
+	if code != 0 {
+		t.Fatalf("with -force: exit %d, stderr %q", code, stderr)
+	}
+	if got, _ := os.ReadFile(stale); !bytes.Equal(got, pngData) {
+		t.Error("with -force: image01.png was not replaced")
+	}
+	if got, _ := os.ReadFile(other); string(got) != "keep me" {
+		t.Error("with -force: a file the import does not write was changed or deleted")
+	}
+}
+
+func TestImportPrintsTheConversionWarningsAsGivenAndCountsThem(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("One")
+	d.AddSlide("titleOnly").Title("Backup").Hide()
+	in := filepath.Join(t.TempDir(), "warn.pptx")
+	if err := d.WriteFile(in); err != nil {
+		t.Fatal(err)
+	}
+
+	code, stdout, stderr := runIn(t, t.TempDir(), importOpts{paths: []string{in}})
+
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if want := "slide 2: hidden slide skipped\n"; stderr != want {
+		t.Errorf("stderr %q, want %q", stderr, want)
+	}
+	if want := "wrote warn.md: 1 slide, 1 warning\n"; stdout != want {
+		t.Errorf("stdout %q, want %q", stdout, want)
 	}
 }

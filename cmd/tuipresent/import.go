@@ -83,6 +83,10 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 	if out == "" {
 		out = stemOf(input) + ".md"
 	}
+	if sameFile(input, out) {
+		fmt.Fprintf(stderr, "%s is the input; choose another -out so the .pptx is not overwritten\n", out)
+		return 1
+	}
 	assetsDir := stemOf(out) + "_assets"
 	res, err := convert.Deck(p, convert.Options{AssetsDir: assetsDir})
 	if err != nil {
@@ -118,7 +122,7 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 	}
 	// The conversion's own warnings come first; they are the converter's
 	// words, one line each, as they were given.
-	warnings := append(slices.Clone(res.Warnings), overflowWarnings(markdown, filepath.Dir(out), o.w, o.h)...)
+	warnings := append(slices.Clone(res.Warnings), overflowWarnings(markdown, filepath.Dir(out), o.w, o.h, res.Sources)...)
 	for _, w := range warnings {
 		fmt.Fprintln(stderr, w)
 	}
@@ -128,10 +132,11 @@ func runImport(o importOpts, stdout, stderr io.Writer) int {
 
 // overflowWarnings is the advisory pass of -check: one line for every slide of
 // markdown that overflows a w x h screen. dir is where the deck is written, so
-// its images are found. N is the slide's position in the deck as written, and
-// the conversion's own warnings number slides by their position in the .pptx;
-// the two differ once a hidden slide has been skipped.
-func overflowWarnings(markdown, dir string, w, h int) []string {
+// its images are found. sources[i] is the position in the .pptx of slide i+1 of
+// the deck: like the conversion's own warnings, these number a slide as the user
+// sees it in PowerPoint, which is not its position in the deck once a hidden
+// slide has been skipped.
+func overflowWarnings(markdown, dir string, w, h int, sources []int) []string {
 	d, err := deck.Parse(markdown)
 	if err != nil {
 		return nil // Verify has reported it
@@ -141,7 +146,11 @@ func overflowWarnings(markdown, dir string, w, h int) []string {
 	var out []string
 	for i := range d.Slides {
 		if rows, cols := r.Overflow(i, w, h); rows > 0 || cols > 0 {
-			out = append(out, fmt.Sprintf("slide %d: overflows %dx%d by %d rows, %d cols", i+1, w, h, rows, cols))
+			n := i + 1
+			if i < len(sources) {
+				n = sources[i]
+			}
+			out = append(out, fmt.Sprintf("slide %d: overflows %dx%d by %d rows, %d cols", n, w, h, rows, cols))
 		}
 	}
 	return out
@@ -287,4 +296,17 @@ func count(n int, noun string) string {
 		return "1 " + noun
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// sameFile reports whether a and b name the same file, or would: one that does
+// not exist yet is compared by its absolute path.
+func sameFile(a, b string) bool {
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	if aerr == nil && berr == nil {
+		return os.SameFile(ai, bi)
+	}
+	aa, aerr := filepath.Abs(a)
+	ba, berr := filepath.Abs(b)
+	return aerr == nil && berr == nil && aa == ba
 }

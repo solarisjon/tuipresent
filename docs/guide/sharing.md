@@ -132,7 +132,7 @@ The full list is in the [reference](reference.md#importing-from-powerpoint).
 
 ### Warnings and exit codes
 
-Each warning is one line, `slide N: message`, sorted by slide. It says what was skipped, demoted or guessed. N is the slide's position in the `.pptx`, counting hidden slides, so it can be higher than the slide's position in the deck.
+Each warning is one line, `slide N: message`, sorted by slide. It says what was skipped, demoted or guessed. N is the slide's position in the `.pptx`, counting hidden slides, in every warning, so it can be higher than the slide's position in the deck (running `-check` on the result numbers by deck position).
 
 After converting, the import also measures the new deck the way `-check` does, at `-w` by `-h` (default 100x30), and adds a `slide N: overflows ...` line for each slide that does not fit. These never change the exit status.
 
