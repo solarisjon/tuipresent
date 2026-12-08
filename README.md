@@ -15,6 +15,7 @@ tuipresent turns a markdown file into a full-screen slide deck in your terminal.
 - **Navigation**: `o` opens a grid overview of every slide, type a number and `enter` to jump, and the mouse works too (click the left or right third, scroll the wheel).
 - **Live reload**: save the file and the open deck updates in place.
 - **Sharing**: record a deck to GIF/MP4 with Charm's VHS, or export one PNG/SVG per slide with Charm's Freeze (Freeze has no PDF output; combine the PNGs yourself).
+- **Import from PowerPoint**: `tuipresent -import deck.pptx` writes a markdown deck and a folder of its pictures: titles, lists, tables, pictures and speaker notes, not fonts, colors or charts. Experimental for slides without placeholders.
 - **Verifiable**: `-check` reports every slide that overflows a given screen size; `-dump` prints every frame as text.
 
 ## Install
@@ -65,6 +66,7 @@ Image protocols and text sizing are never used inside tmux or screen (images bec
 - `+exec` runs only bash, sh and Python (`python`, `python3`, `py`); any other language shows an `unsupported +exec language` error instead of running.
 - Freeze produces PNG and SVG, not PDF; combine the PNGs with ImageMagick or img2pdf. VHS and Freeze are separate installs.
 - Image formats are PNG, JPEG and GIF (a GIF shows its first frame).
+- `-import` converts text, lists, tables, pictures and speaker notes. Fonts, colors, shapes, animations, charts, SmartArt, OLE objects and hidden slides are not converted, and legacy `.ppt`, Strict OOXML and password-protected files are refused. For slides that have no text placeholders it guesses the layout from font sizes and positions; that fallback is experimental and its thresholds were tuned on one deck. The placeholder path was tested in LibreOffice, not PowerPoint.
 - Sixel and iTerm2 images are painted after the frame and are blank during transitions, fades and the overview.
 - Only tested outside tmux/screen for images and text sizing; behavior of OSC 8, OSC 9;4 and the other escape sequences inside tmux, over SSH and in Windows terminals is unverified.
 
@@ -119,7 +121,7 @@ The [user guide](docs/guide/README.md) covers everything:
 - [Getting started](docs/guide/getting-started.md): build, write a first deck, check it, present it.
 - [Authoring](docs/guide/authoring.md): every slide construct with examples, gotchas and design advice.
 - [Presenting](docs/guide/presenting.md): keys, a speaker-notes window, live reload, live demos, fitting the projector, troubleshooting.
-- [Sharing and export](docs/guide/sharing.md): record a GIF/MP4 and export slide images, and combine them into a PDF.
+- [Sharing and export](docs/guide/sharing.md): record a GIF/MP4 and export slide images, and combine them into a PDF; [convert a PowerPoint file](docs/guide/sharing.md#converting-from-powerpoint) into a deck.
 - [Reference](docs/guide/reference.md): complete tables of flags, keys, warnings, front matter, themes, directives, images, `+exec`, transitions and layout numbers.
 
 For AI agents and tools:
@@ -146,6 +148,17 @@ magick slides/slide-*.png deck.pdf               # Freeze has no PDF output; com
 
 See [Sharing and export](docs/guide/sharing.md).
 
+## Converting from PowerPoint
+
+`-import` reads a `.pptx` and writes a deck you can edit and present: `deck.md`, plus the pictures in `deck_assets/`. It keeps text, lists, tables, pictures and speaker notes, and drops how the slides look.
+
+```sh
+tuipresent -import deck.pptx                 # wrote deck.md: 8 slides, 3 warnings, 2 images (deck_assets/)
+tuipresent -check -w 80 -h 24 deck.md        # then check it like any deck, and fix what overflows
+```
+
+Each thing it skips or has to guess is a `slide N: message` line on stderr. See [Converting from PowerPoint](docs/guide/sharing.md#converting-from-powerpoint) and the limits above.
+
 ## For AI agents
 
 If you're asking a coding agent such as Claude Code to write a deck, point it at [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md). The guide covers:
@@ -157,7 +170,7 @@ If you're asking a coding agent such as Claude Code to write a deck, point it at
 
 Exact syntax lives in [`docs/agent/LANGUAGE.md`](docs/agent/LANGUAGE.md).
 
-[`docs/agent-skill/SKILL.md`](docs/agent-skill/SKILL.md) is a condensed version packaged as an [Agent Skill](https://agentskills.io) (`tuipresent-deck`) for Claude Code, pi, Codex, OpenCode and Crush. It triggers when you ask for a presentation, slides or a deck, and covers installing the binary, the verify loop, themes, notes and export. The skill and its reference files are built into the binary, so you do not need a checkout:
+[`docs/agent-skill/SKILL.md`](docs/agent-skill/SKILL.md) is a condensed version packaged as an [Agent Skill](https://agentskills.io) (`tuipresent-deck`) for Claude Code, pi, Codex, OpenCode and Crush. It triggers when you ask for a presentation, slides or a deck, and covers installing the binary, the verify loop, themes, notes, export and converting a `.pptx`. The skill and its reference files are built into the binary, so you do not need a checkout:
 
 ```sh
 tuipresent -install-skill                              # Claude Code, in this project
