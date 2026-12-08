@@ -58,6 +58,13 @@ var sampleSlides = map[int]sampleSlide{
 		line(69, 120, 343, 1155, 78, "The fear holding teams back"),
 		line(25.5, 120, 452, 927, 63, "Most people stop before they start — not because AI is hard, but because they’ve decided it’s not for them."),
 	}},
+	4: {notes: "Pause here. Let the line breathe before moving on.", shapes: []sampleShape{
+		line(135, 135, 252, 1287, 138, "“"),
+		line(43.5, 135, 357, 1158, 114, "You don’t need to write a single line of code to change how your team works. You just need to ask a better question."),
+		box(135, 513, 4, 42),
+		line(22.5, 157, 510, 348, 29, "Jon Bowman"),
+		line(18, 157, 536, 348, 24, "IT Leader & AI Evangelist for Non-Coders"),
+	}},
 	8: {notes: "End on the invitation, not a summary. Leave contact info up as people file out.", shapes: []sampleShape{
 		box(-165, 525, 465, 465),
 		box(1215, -150, 360, 360),
@@ -152,6 +159,12 @@ func TestSampleSlide3SectionWithTheSentenceAsAParagraph(t *testing.T) {
 
 func TestSampleSlide8ClosingWithoutAnEyebrow(t *testing.T) {
 	if warns := checkSampleSlide(t, 8); len(warns) != 0 {
+		t.Errorf("warnings = %q, want none", warns)
+	}
+}
+
+func TestSampleSlide4QuoteWithItsAttribution(t *testing.T) {
+	if warns := checkSampleSlide(t, 4); len(warns) != 0 {
 		t.Errorf("warnings = %q, want none", warns)
 	}
 }

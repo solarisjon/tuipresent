@@ -150,3 +150,84 @@ func TestAnEyebrowKeepsTheSubtitleSlotSoAShortSentenceIsAParagraph(t *testing.T)
 		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
 }
+
+func TestAQuoteIsAnOpeningQuotationMarkAtLeastTenPercentOfTheSlideHeight(t *testing.T) {
+	// The slide is 540 pt high, so the mark must be at least 54 pt.
+	quote := text(100, 160, 700, 60, 30, "To be or not to be.")
+	byline := text(100, 230, 300, 30, 20, "Somebody")
+	cases := []struct {
+		name string
+		mark pptxtest.Shape
+		want string
+	}{
+		{"curly", text(100, 40, 100, 120, 80, "“"), "*“To be or not to be.”*\n\n**Somebody**\n"},
+		{"straight", text(100, 40, 100, 120, 80, `"`), "*“To be or not to be.”*\n\n**Somebody**\n"},
+		{"guillemet", text(100, 40, 100, 120, 80, "«"), "*“To be or not to be.”*\n\n**Somebody**\n"},
+		{"just big enough", text(100, 40, 100, 120, 54, "“"), "*“To be or not to be.”*\n\n**Somebody**\n"},
+		{"too small", text(100, 40, 100, 120, 53, "“"), "To be or not to be.\n===\n\n“\n\nSomebody\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := slideOf(t, c.mark, quote, byline).Markdown; got != c.want {
+				t.Errorf("markdown:\n%s\nwant:\n%s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAQuoteMarkWithNothingAfterItIsJustText(t *testing.T) {
+	res := slideOf(t, text(100, 40, 100, 120, 80, "“"))
+
+	if want := "“\n"; res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+}
+
+func TestAQuoteOfSeveralParagraphsIsQuotedOnceAndItsMarkupSurvives(t *testing.T) {
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Add(
+		text(100, 40, 100, 120, 80, "“"),
+		pptxtest.TextBox(frame(100, 160, 700, 100),
+			sized("First thought.", 30),
+			pptxtest.Runs(pptxtest.Run{Text: "Second ", Size: 3000}, pptxtest.Run{Text: "thought", Size: 3000, Bold: true}, pptxtest.Run{Text: " & more.", Size: 3000})),
+		text(100, 280, 300, 30, 20, "Somebody"))
+
+	got := convertDeck(t, d, convert.Options{}).Markdown
+
+	want := "*“First thought.*\n\n*Second* ***thought*** *&amp; more.”*\n\n**Somebody**\n"
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestTextAboveAQuoteIsClassifiedAsUsual(t *testing.T) {
+	res := slideOf(t,
+		text(100, 20, 500, 50, 40, "Praise"),
+		text(100, 80, 100, 120, 80, "“"),
+		text(100, 200, 700, 60, 30, "Worth every minute."),
+		text(100, 270, 300, 30, 20, "A customer"),
+		text(100, 300, 300, 30, 20, "Somewhere"))
+
+	want := "Praise\n===\n\n*“Worth every minute.”*\n\n**A customer**\n\nSomewhere\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+}
+
+func TestTheQuoteIsTheNextTextWithLettersAndAPictureIsNotItsAttribution(t *testing.T) {
+	d := pptxtest.New()
+	m := d.Media("face.png", pngBytes(1))
+	d.AddSlide("titleOnly").Add(
+		text(100, 20, 100, 120, 80, "“"),
+		text(800, 90, 100, 30, 20, "1/3"), // no letters: not the quote
+		text(100, 160, 700, 60, 30, "To be or not to be."),
+		pptxtest.Picture(frame(100, 230, 96, 96), "A face", m), // not a text: the byline is still the first text after the quote
+		text(100, 340, 300, 30, 20, "Somebody"))
+
+	got := convertDeck(t, d, convert.Options{AssetsDir: "a_assets"}).Markdown
+
+	want := "1/3\n\n*“To be or not to be.”*\n\n![image:width:10%](a_assets/image01.png)\n\n**Somebody**\n"
+	if got != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", got, want)
+	}
+}

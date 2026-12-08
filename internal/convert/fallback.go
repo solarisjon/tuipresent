@@ -16,6 +16,8 @@ import (
 // from the prototype in the validation report R1 and are fitted to one deck:
 // they are named so that they can be refitted.
 const (
+	// glyphMin: a quotation mark this big (a share of H) opens a pull-quote.
+	glyphMin = 0.10
 	// eyebrowMaxRatio: an eyebrow is at most this share of T.
 	eyebrowMaxRatio = 0.5
 	// eyebrowGap: an eyebrow's top is less than this many T above the title's
@@ -67,6 +69,10 @@ const (
 	roleTitle
 	roleEyebrow
 	roleSubtitle
+	roleGlyph       // the big opening quotation mark: dropped
+	roleQuote       // the text after it: an italic pull-quote
+	roleAttribution // the first line after the quote: bold
+	roleAfterQuote  // every other line after the quote: a paragraph
 )
 
 // placed is a shape of the slide, with its position in points and, for a text
@@ -128,8 +134,13 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 	for _, p := range shapes {
 		switch p.shape.Kind {
 		case pptx.ShapeTextBox:
-			if p.role == roleParagraph {
+			switch p.role {
+			case roleParagraph, roleAfterQuote:
 				w.body(textBlocks(p.shape.Paragraphs)...)
+			case roleQuote:
+				w.body(quoteBlocks(p.shape.Paragraphs)...)
+			case roleAttribution:
+				w.body(boldBlocks(p.shape.Paragraphs)...)
 			}
 		case pptx.ShapePicture:
 			if line := c.pictureBlock(p.shape, n); line != "" {
@@ -163,6 +174,7 @@ func textAndSize(sh pptx.Shape) (string, float64) {
 // classify decides which text boxes are the title and the eyebrow. shapes are in
 // reading order.
 func classify(shapes []*placed, slide pptx.Size) {
+	claimQuote(shapes, slide)
 	var title *placed
 	for _, p := range shapes {
 		if p.isText() && p.role == roleParagraph && letterCount(p.text) >= 2 && !isNumeric(p.text) && (title == nil || p.size > title.size) {
@@ -193,6 +205,83 @@ func classify(shapes []*placed, slide pptx.Size) {
 			break
 		}
 	}
+}
+
+// claimQuote finds a pull-quote: a text box whose whole text is one opening
+// quotation mark, at least glyphMin of the slide's height tall. The mark is
+// dropped, the next text with letters is the quote, and every text after that
+// is claimed too, so that none of it can be taken for a title.
+func claimQuote(shapes []*placed, slide pptx.Size) {
+	for i, g := range shapes {
+		if !g.isText() || !isOpeningQuote(g.text) || g.size < glyphMin*slide.Height {
+			continue
+		}
+		for j := i + 1; j < len(shapes); j++ {
+			if !shapes[j].isText() || letterCount(shapes[j].text) == 0 {
+				continue
+			}
+			g.role, shapes[j].role = roleGlyph, roleQuote
+			first := true
+			for _, p := range shapes[j+1:] {
+				if !p.isText() {
+					continue
+				}
+				p.role = roleAfterQuote
+				if first {
+					p.role, first = roleAttribution, false
+				}
+			}
+			return
+		}
+	}
+}
+
+// isOpeningQuote reports whether s is one opening quotation mark.
+func isOpeningQuote(s string) bool {
+	return s == "\"" || s == "“" || s == "‘" || s == "„" || s == "«"
+}
+
+// quoteBlocks writes a pull-quote: its text in curly quotes, as one italic span.
+func quoteBlocks(paras []pptx.Paragraph) []string {
+	var nonBlank []pptx.Paragraph
+	for _, para := range paras {
+		if strings.TrimSpace(paragraphText(para)) != "" {
+			nonBlank = append(nonBlank, para)
+		}
+	}
+	var blocks []string
+	for i, para := range nonBlank {
+		runs := make([]pptx.Run, 0, len(para.Runs)+2)
+		if i == 0 {
+			runs = append(runs, pptx.Run{Text: "“", Italic: true})
+		}
+		for _, r := range para.Runs {
+			r.Italic = true
+			runs = append(runs, r)
+		}
+		if i == len(nonBlank)-1 {
+			runs = append(runs, pptx.Run{Text: "”", Italic: true})
+		}
+		blocks = append(blocks, inlineMarkdown(pptx.Paragraph{Runs: runs}, EscapeBody, true))
+	}
+	return blocks
+}
+
+// boldBlocks writes each non-blank paragraph in bold.
+func boldBlocks(paras []pptx.Paragraph) []string {
+	var blocks []string
+	for _, para := range paras {
+		if strings.TrimSpace(paragraphText(para)) == "" {
+			continue
+		}
+		runs := make([]pptx.Run, len(para.Runs))
+		for i, r := range para.Runs {
+			r.Bold = true
+			runs[i] = r
+		}
+		blocks = append(blocks, inlineMarkdown(pptx.Paragraph{Runs: runs}, EscapeBody, true))
+	}
+	return blocks
 }
 
 // inStack reports whether another text box has the font size of p and
