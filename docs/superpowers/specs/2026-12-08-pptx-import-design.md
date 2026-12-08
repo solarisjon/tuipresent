@@ -25,9 +25,9 @@ tuipresent -import deck.pptx [-out DECK.md] [-theme NAME] [-force] [-dry-run] [-
 
 - Output: `DECK.md`, default `<input stem>.md` in the current directory. Images go to `<output stem>_assets/` next to it, named `image01.png`, `image02.jpg`, and so on, and the deck references them by relative path.
 - `-out` (existing flag, so far for `-export`) is the output deck path. `-theme` is written into the front matter. `-w`/`-h` (existing, default 100x30) set the size of the advisory overflow check (section 7). `-dry-run` prints what would be written and touches nothing. `-force` overwrites.
-- Without `-force`, an existing output file or assets directory is an error. With it, only files the import writes are replaced. Nothing is ever deleted. The deck is written last, through a temporary file and a rename, so a failed import never leaves a half-written deck.
+- Without `-force`, an existing output file is an error, and so is an existing assets directory when the deck has images (a deck without images creates no assets directory and does not look for one). With it, only files the import writes are replaced. Nothing is ever deleted. The deck is written last, through a temporary file and a rename, so a failed import never leaves a half-written deck.
 - `-import` cannot be combined with `-check`, `-dump`, `-export`, `-notes`, `-install-skill` or `-print-skill` (usage error, exit 2).
-- stdout: one summary line, `wrote deck.md: 8 slides, 3 warnings, 2 images (deck_assets/)`. stderr: one `slide N: message` line per warning.
+- stdout: one summary line, `wrote deck.md: 8 slides, 3 warnings, 2 images (deck_assets/)`; the warning count is every warning printed on stderr, overflow warnings included, and the images clause is left out when there are none. stderr: one `slide N: message` line per warning.
 - Exit codes: 0 success (warnings allowed); 1 the file cannot be converted, or the produced deck fails verification (section 7); 2 bad usage.
 
 ## 3. Architecture
@@ -187,7 +187,7 @@ A mismatch means the escaper or the assembler has a bug (typically an unescaped 
 
 Then the same overflow measurement `-check` uses, at `-w` x `-h` (default 100x30), reports `slide N: overflows` lines as warnings. They never change the exit code; they tell the user which slides need a trim.
 
-Warnings are `slide N: text` lines, sorted by slide. N is the slide's 1-based position in the .pptx, hidden slides included, which is not always its position in the deck. Every refusal in 5.3 and every skip in 5.2, 5.4 and 5.6 produces exactly one.
+Warnings are `slide N: text` lines, sorted by slide. N is always the slide's 1-based position in the .pptx, hidden slides included, which is not always its position in the deck: `convert.Result.Sources` maps each deck slide to its .pptx position so that the overflow warnings use the same numbers. The footer, date and slide-number placeholders are skipped silently; every other skip (a hidden slide, a chart, SmartArt or OLE object, a picture that cannot be read, an image tuipresent cannot draw) and every refusal in 5.3 produces exactly one warning. A video is not recognised and produces none. Every refusal in 5.3 and every skip in 5.2, 5.4 and 5.6 produces exactly one.
 
 ## 8. Testing
 
