@@ -439,6 +439,11 @@ func TestHiddenSlidesAreSkippedWithTheirNotes(t *testing.T) {
 	if res.Slides != 2 || res.Notes != 1 {
 		t.Errorf("Slides = %d, Notes = %d, want 2 and 1", res.Slides, res.Notes)
 	}
+	// Sources maps each slide of the deck to its position in the .pptx, so that a
+	// caller can report a problem in the deck by the number the user sees in PowerPoint.
+	if want := []int{1, 3}; !reflect.DeepEqual(res.Sources, want) {
+		t.Errorf("Sources = %v, want %v", res.Sources, want)
+	}
 	// The warning names the slide's position in the .pptx, which the skip shifts.
 	if len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], "slide 2: ") || !strings.Contains(res.Warnings[0], "hidden") {
 		t.Errorf("warnings = %q, want one 'slide 2: ... hidden ...'", res.Warnings)

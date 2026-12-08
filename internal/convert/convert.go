@@ -38,6 +38,9 @@ type Result struct {
 	Warnings []string // "slide N: ..." lines, N the slide's position in the .pptx
 	Slides   int      // slides in Markdown
 	Notes    int      // slides in Markdown that carry speaker notes
+	// Sources[i] is the position in the .pptx (1-based, hidden slides counted) of
+	// slide i+1 of Markdown.
+	Sources []int
 }
 
 // Deck converts a presentation into a tuipresent deck.
@@ -53,6 +56,7 @@ func Deck(p *pptx.Presentation, opt Options) (Result, error) {
 		chunk, notes := c.slideChunk(s, i+1)
 		chunks = append(chunks, chunk)
 		res.Slides++
+		res.Sources = append(res.Sources, i+1)
 		if notes {
 			res.Notes++
 		}
