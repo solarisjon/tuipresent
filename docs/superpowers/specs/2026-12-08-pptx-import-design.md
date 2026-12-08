@@ -150,6 +150,20 @@ Characters not listed (curly quotes, em dash, `·`, `…`, emoji, CJK) pass thro
 
 The table is the required behavior, not the exact list: the oracle is the fuzz test in section 8. If it passes with fewer escapes, the table loses rows; if it fails, the table gains them.
 
+### 5.8 Escaping as built
+
+The escaper was built against the fuzz oracle and differs from the 5.7 tables in these ways; where they disagree, the code and its tests are right. Details and the oracle findings are in the escaper commits.
+
+- A backslash is doubled (`\\`), not written as `&#92;`: glamour decodes the entity and then strips it.
+- Autolinks are neutralised in body text and cells: the `:` of `://`, the `.` of `www.`, an `@` after a non-space. A bare URL otherwise vanishes or turns into a footnote row. A hyperlink in the pptx becomes `[text](url)` and stays clickable.
+- A `:` followed by a space at line start is escaped (it would read as a definition list).
+- Line-start markers (`#` runs, `-`, `+`, `N.`, `N)`) are escaped only when markdown would see them, so `#1 priority`, `-5 degrees`, `+20% growth` and `3.14` stay readable. `-` followed by `-` is always escaped.
+- A doubled `==` or `++` is escaped only when the text holds two or more runs of it (a lone `a==b` and `C++` stay as typed); in a table cell every run is escaped.
+- All leading whitespace is dropped.
+- A title or subtitle escapes only what its parser treats as syntax: backslash, backtick, `*`, doubled `~~` and `==`, the `!` of a leading `<!--` or `![`, and the second `>` of `-->`. A title that is exactly `---` becomes `\---`.
+- Callers: escape a whole paragraph in one call, because a lone `==`, `++` or address split across runs can still pair across calls. Link text goes through `EscapeBody`; the link destination needs `EscapeLinkDest` (spaces and parentheses percent-encoded, nothing else changed). Emit link text only, never a link, inside a table cell (glamour draws a footnote row).
+- `Verify` counts slides that carry at least one note.
+
 ## 6. Deck assembly
 
 Per slide, in this order, separated by blank lines:
