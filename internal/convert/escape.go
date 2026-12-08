@@ -165,3 +165,53 @@ func autolinkStarts(rs []rune, numeric []bool) {
 		}
 	}
 }
+
+// EscapeTitle makes s safe as a slide title (the line above "===") or as the
+// argument of a subtitle directive. Both are read by tuipresent's own inline
+// parser, where only a backslash escapes. Newlines become spaces.
+func EscapeTitle(s string) string {
+	flat := flatten(s)
+	rs := []rune(flat)
+	// A title is a line of the deck before it is a title: at its start "<!--"
+	// would open a note or directive, and "![" would make an image line.
+	opensComment, opensImage := strings.HasPrefix(flat, "<!--"), strings.HasPrefix(flat, "![")
+	var sb strings.Builder
+	for i, r := range rs {
+		switch {
+		case r == '\\' || r == '`' || r == '*':
+			sb.WriteRune('\\')
+		case (r == '~' || r == '=') && (i > 0 && rs[i-1] == r || i+1 < len(rs) && rs[i+1] == r):
+			sb.WriteRune('\\') // part of a doubled ~~ or ==
+		case r == '!' && (i == 1 && opensComment || i == 0 && opensImage):
+			sb.WriteRune('\\')
+		case r == '>' && i >= 2 && rs[i-1] == '-' && rs[i-2] == '-':
+			sb.WriteRune('\\') // a "-->" would close a comment
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String()
+}
+
+// EscapeNote makes s safe as the body of a speaker note, which tuipresent
+// renders as markdown. s is paragraphs separated by blank lines; each is
+// escaped like EscapeBody (so a "-->" becomes "--&gt;") and they are joined
+// by one blank line. Line breaks inside a paragraph become spaces.
+func EscapeNote(s string) string {
+	var paras []string
+	var cur []string
+	flush := func() {
+		if len(cur) > 0 {
+			paras = append(paras, EscapeBody(strings.Join(cur, "\n")))
+			cur = nil
+		}
+	}
+	for _, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n") {
+		if strings.TrimSpace(line) == "" {
+			flush()
+		} else {
+			cur = append(cur, line)
+		}
+	}
+	flush()
+	return strings.Join(paras, "\n\n")
+}

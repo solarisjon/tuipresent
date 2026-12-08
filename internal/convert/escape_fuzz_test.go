@@ -41,9 +41,9 @@ type oracleContext struct {
 	// block is what the slide's single Markdown block must contain, as the
 	// parser reads it; empty when the slide has no body block to compare.
 	block func(in string) string
-	// title, subtitle and notes say which slide fields the context
-	// legitimately sets.
-	title, subtitle string
+	// title and subtitle give the slide fields the context legitimately
+	// sets (nil: none); notes says whether it sets a speaker note.
+	title, subtitle func(in string) string
 	notes           bool
 	// rows are the visible body rows the frame must show, given the
 	// normalised input; the title block rows are checked separately.
@@ -88,11 +88,33 @@ func oracleContexts() []oracleContext {
 				return []string{"BEFORE", "H │ H", ruleRow, want + " │ " + want, "AFTER"}
 			},
 		},
+		{
+			name:  "title",
+			slide: func(in string) string { return EscapeTitle(in) + "\n===\n\nBEFORE" },
+			title: func(in string) string { return strings.TrimSpace(EscapeTitle(in)) },
+			block: func(string) string { return "BEFORE" },
+			rows:  func(want string) []string { return []string{want, ruleRow, "BEFORE"} },
+		},
+		{
+			name:     "subtitle",
+			slide:    func(in string) string { return "T\n===\n\n<!-- subtitle: " + EscapeTitle(in) + " -->\n\nBEFORE" },
+			title:    func(string) string { return "T" },
+			subtitle: func(in string) string { return strings.TrimSpace(EscapeTitle(in)) },
+			block:    func(string) string { return "BEFORE" },
+			rows:     func(want string) []string { return []string{"T", want, ruleRow, "BEFORE"} },
+		},
+		{
+			name:  "speaker note",
+			slide: func(in string) string { return "BEFORE\n\n<!-- speaker_note:\n" + EscapeNote(in) + "\n-->\n\nAFTER" },
+			notes: true,
+			block: func(string) string { return "BEFORE\n\n\nAFTER" },
+			rows:  func(string) []string { return []string{"BEFORE", "AFTER"} },
+		},
 	}
 }
 
-// ruleRow stands for the horizontal rule under a table header, whatever its
-// width: rowsMatch accepts any row of rule characters.
+// ruleRow stands for a horizontal rule (under a title or a table header),
+// whatever its width: rowsMatch accepts any row of rule characters.
 const ruleRow = "\x00rule"
 
 // normalize collapses whitespace runs to one space and trims, the comparison
@@ -136,6 +158,7 @@ func checkOracle(t testing.TB, in string) {
 		return
 	}
 	ctxs := oracleContexts()
+	want := normalize(in)
 	slides := make([]string, len(ctxs))
 	for i, c := range ctxs {
 		slides[i] = c.slide(in)
@@ -152,18 +175,36 @@ func checkOracle(t testing.TB, in string) {
 	if len(d.Warnings) > 0 {
 		t.Fatalf("input %q: parser warnings %q\n--- deck ---\n%s", in, d.Warnings, src)
 	}
-	frames := dumpFrames(d)
+	r := render.New(d)
+	frames := dumpFrames(d, r)
 	for i, c := range ctxs {
 		s := d.Slides[i]
 		fail := func(format string, args ...any) {
 			t.Helper()
 			t.Fatalf("input %q, context %q: %s\n--- slide ---\n%s", in, c.name, fmt.Sprintf(format, args...), slides[i])
 		}
-		if s.Title != c.title || s.Subtitle != c.subtitle {
-			fail("title %q subtitle %q, want %q %q", s.Title, s.Subtitle, c.title, c.subtitle)
+		wantTitle, wantSubtitle := "", ""
+		if c.title != nil {
+			wantTitle = c.title(in)
 		}
-		if (len(s.Notes) > 0) != c.notes {
+		if c.subtitle != nil {
+			wantSubtitle = c.subtitle(in)
+		}
+		if s.Title != wantTitle || s.Subtitle != wantSubtitle {
+			fail("title %q subtitle %q, want %q %q", s.Title, s.Subtitle, wantTitle, wantSubtitle)
+		}
+		if (len(s.Notes) > 0) != c.notes || len(s.Notes) > 1 {
 			fail("notes %q, want notes=%v", s.Notes, c.notes)
+		}
+		if c.notes {
+			// The notes view renders the notes as markdown.
+			var lines []string
+			for _, l := range r.Markdown(strings.Join(s.Notes, "\n\n"), 100) {
+				lines = append(lines, ansi.Strip(l))
+			}
+			if got := normalize(strings.Join(lines, " ")); got != want {
+				fail("note shows %q, want %q", got, want)
+			}
 		}
 		if s.Steps != 1 || s.Centered || s.Transition != "" || s.Fade != "" || s.TitleStyle != "" || s.TitleSize != "" {
 			fail("a directive acted: steps=%d centered=%v transition=%q fade=%q title_style=%q title_size=%q",
@@ -174,7 +215,7 @@ func checkOracle(t testing.TB, in string) {
 				fail("blocks %+v, want one Markdown block %q", s.Blocks, c.block(in))
 			}
 		}
-		if wantRows := c.rows(normalize(in)); !rowsMatch(frames[i], wantRows) {
+		if wantRows := c.rows(want); !rowsMatch(frames[i], wantRows) {
 			fail("rendered rows %q, want %q", frames[i], wantRows)
 		}
 	}
@@ -183,9 +224,9 @@ func checkOracle(t testing.TB, in string) {
 // dumpFrames renders d through report.Dump, as -dump does, and returns for
 // each slide its visible body rows: ANSI stripped, trimmed, blank rows and
 // the two footer rows dropped.
-func dumpFrames(d *deck.Deck) [][]string {
+func dumpFrames(d *deck.Deck, r *render.Renderer) [][]string {
 	var out bytes.Buffer
-	report.Dump(&out, d, render.New(d), oracleW, oracleH)
+	report.Dump(&out, d, r, oracleW, oracleH)
 	var frames [][]string
 	var cur []string
 	for _, line := range strings.Split(out.String(), "\n") {
@@ -222,7 +263,7 @@ func rowsMatch(got, want []string) bool {
 	}
 	for i := range got {
 		if want[i] == ruleRow {
-			if strings.Trim(got[i], "─┼") != "" {
+			if strings.Trim(got[i], "─━┼") != "" {
 				return false
 			}
 		} else if got[i] != want[i] {
@@ -270,6 +311,10 @@ var seedInputs = []string{
 	"http://example.com/a_b", "www.example.com", "see https://x.y/z.", "name@example.com",
 	// whitespace and newlines
 	"line one\nline two", "a\n\nb", "a\r\nb", "  lead and trail  ", "tab\tinside",
+	// title, subtitle and note dialects: their own delimiters and what ends a comment
+	"**", "***bold italic***", "`", "a`b`c", "~~~~", "a~~b~~c", "=", "====x", "a ==b", "<!--", "<!---->",
+	"a<!-- b", "!", "![", `\>`, `--\>`, `\!`, "x -- y --> z -->", "--->", "<!-- speaker_note",
+	"first\n\nsecond", "# one\n\n- two\n\n1. three",
 	// non-ASCII
 	"“quotes” — dash · ellipsis…", "日本語 🚀 größe",
 }

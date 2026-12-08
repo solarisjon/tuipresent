@@ -305,3 +305,83 @@ func TestEscapeCellEscapesEveryDoubledMarkDelimiter(t *testing.T) {
 		})
 	}
 }
+
+// Titles and subtitles go through tuipresent's own inline parser, not
+// markdown: only a backslash escapes, and only ` * ~~ == and the backslash
+// itself are syntax. Everything else, "&" included, stays as it is.
+func TestEscapeTitleEscapesInlineSyntax(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"italic and bold", "*a* **b**", `\*a\* \*\*b\*\*`},
+		{"code", "run `ls`", "run \\`ls\\`"},
+		{"backslash", `C:\dir`, `C:\\dir`},
+		{"strike", "~~x~~", `\~\~x\~\~`},
+		{"highlight", "==x==", `\=\=x\=\=`},
+		{"newline", "line one\nline two", "line one line two"},
+		{"leading space", "   Title", "Title"},
+		{"ampersand", "Q&A &amp; more", "Q&A &amp; more"},
+		{"single tilde and equals", "~5 and a=b", "~5 and a=b"},
+		{"other punctuation", "snake_case [x] #1 - 5 > 3 + 2! a.b | c", "snake_case [x] #1 - 5 > 3 + 2! a.b | c"},
+		{"angle brackets", "x<y>z", "x<y>z"},
+		{"plain", "C++ and 50%", "C++ and 50%"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeTitle(tt.in); got != tt.want {
+				t.Errorf("EscapeTitle(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// A title is a line of the deck before it is a title: at the start of a line
+// "<!--" opens a note or a directive and "![" an image, and anywhere a "-->"
+// can close a comment early. The "!" and the second ">" are escaped to stop
+// each (spec 5.7: "-->" becomes "--\>").
+func TestEscapeTitleCannotBeTakenForADirectiveOrImage(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"note opener", "<!-- speaker_note: hidden", `<\!-- speaker_note: hidden`},
+		{"directive", "<!-- pause -->", `<\!-- pause --\>`},
+		{"image", "![a](b.png)", `\![a](b.png)`},
+		{"comment end inside", "a --> b", `a --\> b`},
+		{"long dash run", "x---->y", `x----\>y`},
+		{"comment inside", "see <!-- this", "see <!-- this"},
+		{"doctype", "<!DOCTYPE html>", "<!DOCTYPE html>"},
+		{"exclamation", "Wow! ![x", "Wow! ![x"},
+		{"arrow", "a -> b => c", "a -> b => c"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeTitle(tt.in); got != tt.want {
+				t.Errorf("EscapeTitle(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// A speaker note is markdown paragraphs separated by blank lines, escaped like
+// body text. The text sits between "<!-- speaker_note:" and "-->", so a "-->"
+// in it would end the note and leak the rest onto the slide: it becomes
+// "--&gt;" (spec 5.5), which the body rule for ">" already gives.
+func TestEscapeNoteKeepsParagraphsAndEscapesEachOne(t *testing.T) {
+	tests := []struct{ name, in, want string }{
+		{"two paragraphs", "First point.\n\nSecond point.", "First point.\n\nSecond point."},
+		{"wrapped paragraph", "line one\nline two\n\nnext", "line one line two\n\nnext"},
+		{"windows newlines", "a\r\n\r\nb", "a\n\nb"},
+		{"blank line with spaces", "a\n  \t\nb", "a\n\nb"},
+		{"extra blank lines", "a\n\n\n\nb", "a\n\nb"},
+		{"edge blank lines", "\n\na\n\n", "a"},
+		{"comment end", "end --> here", "end --&gt; here"},
+		{"comment end first", "--> x", "&#45;-&gt; x"}, // the line-start dash rule applies too
+		{"directive", "<!-- end_slide -->", "&lt;!-- end_slide --&gt;"},
+		{"markup per paragraph", "# one\n\n- two\n\n1. three", "&#35; one\n\n&#45; two\n\n1&#46; three"},
+		{"empty", "", ""},
+		{"only whitespace", "\n  \n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := EscapeNote(tt.in); got != tt.want {
+				t.Errorf("EscapeNote(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
