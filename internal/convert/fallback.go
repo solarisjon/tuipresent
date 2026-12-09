@@ -408,7 +408,7 @@ func claimHeading(shapes []*placed, slide pptx.Size) (refusal string) {
 	}
 	for _, p := range shapes { // reading order: the first text under the title
 		if p.isText() && p.role == roleParagraph && p.top-title.top > rowDY*title.size { // below the title's row
-			if p.top-title.top <= subGap*title.size && p.size <= subMaxRatio*title.size && !inStack(p, shapes, slide) {
+			if p.top-title.top <= subGap*title.size && p.size <= subMaxRatio*title.size && !isNumeric(p.text) && !inStack(p, shapes, slide) {
 				p.role = roleSubtitle
 			}
 			break
