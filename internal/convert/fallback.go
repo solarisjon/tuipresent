@@ -519,11 +519,12 @@ func itemBlocks(items []*placed) []string {
 // claimColumns finds the groups of text (cards, or stacks of text boxes) that sit
 // side by side and lays them out as columns, in this order. A grid with the same
 // number of groups, two to four, in every row, aligned from row to row, is one
-// column layout per row. Other groups whose left edges fall into two to
-// maxColumns columns that are level with each other for part of their height are
-// one column layout, each column holding its groups from top to bottom. Anything
-// else (a stack of cards, a row of five, a staggered grid) is not laid out: the
-// groups are written one after another in reading order by bands.
+// column layout per row. Other groups whose left edges fall into at most
+// maxColumns columns that are level with each other for part of their height and
+// do not reach over each other are one column layout, each column holding its
+// groups from top to bottom. Anything else (a stack of cards, a row of five, a
+// staggered grid) is not laid out: the groups are written one after another in
+// reading order by bands.
 func claimColumns(shapes []*placed, slide pptx.Size) {
 	var rest []*placed
 	for _, p := range shapes {
@@ -549,7 +550,7 @@ func claimColumns(shapes []*placed, slide pptx.Size) {
 			}
 			layouts = append(layouts, r)
 		}
-	case len(cols) <= maxColumns && sideBySide(cols):
+	case len(cols) <= maxColumns && sideBySide(cols) && apart(cols):
 		layouts = append(layouts, &columnRow{columns: cols})
 	default:
 		layouts = append(layouts, &columnRow{columns: [][]group{inBandOrder(groups)}, plain: true})
@@ -597,6 +598,24 @@ func inBandOrder(groups []group) []group {
 		out = append(out, groups[i])
 	}
 	return out
+}
+
+// apart reports whether no group reaches over a group of another column: columns
+// of groups that overlap across (a wide card over two narrow ones, a grid whose
+// rows are shifted) are not aligned in columns.
+func apart(cols [][]group) bool {
+	for i, a := range cols {
+		for _, b := range cols[i+1:] {
+			for _, g := range a {
+				for _, h := range b {
+					if g.left < h.left+h.width && h.left < g.left+g.width {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }
 
 // sideBySide reports whether two groups in different columns are level with each

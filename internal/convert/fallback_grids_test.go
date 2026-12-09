@@ -143,3 +143,35 @@ func TestGroupsWrittenOneAfterTheOtherAreReadInBandsNotInRows(t *testing.T) {
 		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
 }
+
+func TestGroupsInDifferentColumnsThatOverlapAcrossAreNotColumnAligned(t *testing.T) {
+	// Cards cluster into two columns by their left edges, or into four, but a card
+	// of one column reaches over the card of another: not columns, so the cards
+	// are written one after another, in bands.
+	cases := []struct {
+		name   string
+		shapes []pptxtest.Shape
+		want   string
+	}{
+		{"a wide card over two narrow ones", []pptxtest.Shape{
+			text(43, 26, 691, 68, 31, "Wide over two"),
+			card(43, 100, 860, 80), text(61, 110, 820, 25, 14, "WIDE"), text(61, 140, 820, 30, 13, "wide text"),
+			card(43, 200, 420, 100), text(61, 210, 380, 25, 14, "LEFT"), text(61, 240, 380, 40, 13, "left text"),
+			card(483, 200, 420, 100), text(501, 210, 380, 25, 14, "RIGHT"), text(501, 240, 380, 40, 13, "right text")},
+			"Wide over two\n===\n\nWIDE\n\nwide text\n\nLEFT\n\nleft text\n\nRIGHT\n\nright text\n"},
+		{"a grid whose second row is shifted by 20 pt", []pptxtest.Shape{
+			text(43, 26, 691, 68, 31, "Staggered"),
+			card(43, 100, 400, 100), text(61, 110, 360, 25, 14, "A1"), text(61, 140, 360, 40, 13, "a1 text"),
+			card(488, 100, 400, 100), text(506, 110, 360, 25, 14, "B1"), text(506, 140, 360, 40, 13, "b1 text"),
+			card(63, 230, 400, 100), text(81, 240, 360, 25, 14, "A2"), text(81, 270, 360, 40, 13, "a2 text"),
+			card(508, 230, 400, 100), text(526, 240, 360, 25, 14, "B2"), text(526, 270, 360, 40, 13, "b2 text")},
+			"Staggered\n===\n\nA1\n\na1 text\n\nB1\n\nb1 text\n\nA2\n\na2 text\n\nB2\n\nb2 text\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := slideOf(t, c.shapes...).Markdown; got != c.want {
+				t.Errorf("markdown:\n%s\nwant:\n%s", got, c.want)
+			}
+		})
+	}
+}
