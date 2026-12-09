@@ -78,7 +78,7 @@ func (sr *slideReader) walk(parent *node) error {
 
 func (sr *slideReader) readSp(sp *node) {
 	ph := placeholderOf(sp)
-	if ph == nil && sp.child("txBody") == nil {
+	if ph == nil && !hasText(sp.child("txBody")) {
 		sr.readOutline(sp, ShapeDecoration)
 		return
 	}
@@ -93,6 +93,24 @@ func (sr *slideReader) readSp(sp *node) {
 	}
 	shape.Frame, shape.HasFrame = sr.frameOf(sp.child("spPr").child("xfrm"))
 	sr.shapes = append(sr.shapes, shape)
+}
+
+// hasText reports whether a text body holds any text other than whitespace. A
+// shape with an empty body (python-pptx and PowerPoint give every autoshape one)
+// is as good as one with none.
+func hasText(n *node) bool {
+	if n == nil {
+		return false
+	}
+	if n.local == "t" && strings.TrimSpace(n.text) != "" {
+		return true
+	}
+	for _, k := range n.kids {
+		if hasText(k) {
+			return true
+		}
+	}
+	return false
 }
 
 // readOutline reads a shape that has no text: its frame, preset geometry and,
@@ -115,7 +133,7 @@ func (sr *slideReader) readPic(pic *node) error {
 	picture := &Picture{Alt: pic.child("nvPicPr").child("cNvPr").attr("descr")}
 	// The picture is what a:blip itself embeds. An inserted SVG keeps the
 	// SVG in an extension inside a:blip; what a:blip embeds is its PNG fallback.
-	if r, ok := sr.rels[pic.child("blipFill").child("blip").relAttr("embed")]; ok && r.is("image") && !r.external {
+	if r, ok := sr.rels[blipEmbed(pic.child("blipFill").child("blip"))]; ok && r.is("image") && !r.external {
 		name, err := resolve(sr.part, r.target)
 		if err != nil {
 			return err
@@ -126,6 +144,21 @@ func (sr *slideReader) readPic(pic *node) error {
 	shape.Frame, shape.HasFrame = sr.frameOf(pic.child("spPr").child("xfrm"))
 	sr.shapes = append(sr.shapes, shape)
 	return nil
+}
+
+// blipEmbed is the relationship id of what a:blip shows: the image it embeds,
+// or, for an icon PowerPoint stored as an SVG only, the SVG in its svgBlip
+// extension (the blip then has no r:embed of its own).
+func blipEmbed(blip *node) string {
+	if id := blip.relAttr("embed"); id != "" {
+		return id
+	}
+	for _, ext := range blip.child("extLst").children("ext") {
+		if svg := ext.child("svgBlip"); svg != nil {
+			return svg.relAttr("embed")
+		}
+	}
+	return ""
 }
 
 // readGraphicFrame reads a p:graphicFrame: a table, or something (a chart,

@@ -295,3 +295,31 @@ func TestAPictureWhoseImageIsMissingHasNoRefAndImageFailsForIt(t *testing.T) {
 		t.Errorf("Image(no ref) err = %v, want pptx.ErrBadPackage", err)
 	}
 }
+
+// PowerPoint stores some icons as an SVG only: the a:blip has no r:embed, and
+// the SVG is in the svgBlip extension. The picture is that SVG, not a missing image.
+func TestAPictureThatIsOnlyAnSVGReadsAsThatSVG(t *testing.T) {
+	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>`)
+	d := pptxtest.New()
+	svg := d.Media("icon.svg", svgData)
+	d.AddSlide("titleOnly").Add(pptxtest.PictureWithSVG(pptxtest.Frame{X: 914400, Y: 914400, W: 304800, H: 304800}, "", nil, svg))
+
+	p, err := pptx.Open(d.Write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var pic *pptx.Shape
+	for i, s := range p.Slides[0].Shapes {
+		if s.Kind == pptx.ShapePicture {
+			pic = &p.Slides[0].Shapes[i]
+		}
+	}
+	if pic == nil || pic.Picture == nil || pic.Picture.Ref == "" {
+		t.Fatalf("picture = %+v, want a picture whose Ref is the SVG part", pic)
+	}
+	data, ext, err := p.Image(pic.Picture.Ref)
+	if err != nil || ext != "svg" || !bytes.Equal(data, svgData) {
+		t.Errorf("Image = %q, %q, %v; want the SVG bytes and ext svg", data, ext, err)
+	}
+}

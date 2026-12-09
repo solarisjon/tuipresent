@@ -271,9 +271,13 @@ func (p picture) xml(c *slideCtx) string {
 		blip = fmt.Sprintf(`<a:blip r:embed="%s"/>`, c.rel("image", "../media/"+p.media.name, false))
 	}
 	if p.svgMedia != nil {
-		blip = fmt.Sprintf(`<a:blip r:embed="%s"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">`+
+		embed := "" // an SVG-only blip has no r:embed of its own
+		if p.media != nil {
+			embed = fmt.Sprintf(` r:embed="%s"`, c.rel("image", "../media/"+p.media.name, false))
+		}
+		blip = fmt.Sprintf(`<a:blip%s><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">`+
 			`<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="%s"/></a:ext></a:extLst></a:blip>`,
-			c.rel("image", "../media/"+p.media.name, false), c.rel("image", "../media/"+p.svgMedia.name, false))
+			embed, c.rel("image", "../media/"+p.svgMedia.name, false))
 	}
 	return fmt.Sprintf(`<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Picture %d"%s/><p:cNvPicPr>%s</p:cNvPicPr>%s</p:nvPicPr>`+
 		`<p:blipFill>%s<a:stretch><a:fillRect/></a:stretch></p:blipFill>%s</p:pic>`,
@@ -300,7 +304,8 @@ func PictureMissingImage(frame Frame, alt string) Shape {
 
 // PictureWithSVG returns a picture the way PowerPoint 2016 writes an inserted
 // SVG: a:blip embeds the PNG fallback png, and an asvg:svgBlip extension
-// inside it embeds the SVG itself.
+// inside it embeds the SVG itself. A nil png writes an SVG-only blip with no
+// r:embed of its own, which is how PowerPoint stores some icons.
 func PictureWithSVG(frame Frame, alt string, png, svg *Media) Shape {
 	return picture{frame: &frame, alt: alt, media: png, svgMedia: svg}
 }
