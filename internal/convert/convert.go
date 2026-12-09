@@ -146,7 +146,9 @@ func undrawnWarning(ext string, pics []undrawnPicture) string {
 	if small > 0 {
 		fate = append(fate, fmt.Sprintf("%d small ones are saved but not placed in the deck", small))
 	}
-	if placed := len(pics) - small; placed > 0 {
+	if placed := len(pics) - small; placed == 1 {
+		fate = append(fate, "1 is shown as a labelled box")
+	} else if placed > 1 {
 		fate = append(fate, fmt.Sprintf("%d are shown as labelled boxes", placed))
 	}
 	return fmt.Sprintf("%d images are in %s, which tuipresent cannot draw (%s); %s", len(pics), format, list, strings.Join(fate, ", "))

@@ -752,3 +752,46 @@ func TestATallNarrowUndrawablePictureIsNotAnIcon(t *testing.T) {
 		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
 }
+
+func TestTheIconWarningCountsSmallAndLargeSeparatelyAndAgrees(t *testing.T) {
+	svg := func(n int) []byte {
+		return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="1"/>`, n))
+	}
+	small := pptxtest.Frame{X: 914400, Y: 914400, W: 419100, H: 342900}
+	banner := pptxtest.Frame{X: 914400, Y: 914400, W: 6984295, H: 576290} // 550 x 45 pt
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Mix").Add(
+		pptxtest.PictureWithSVG(small, "", nil, d.Media("a.svg", svg(1))),
+		pptxtest.PictureWithSVG(small, "", nil, d.Media("b.svg", svg(2))),
+		pptxtest.PictureWithSVG(banner, "", nil, d.Media("c.svg", svg(3))),
+		pptxtest.PictureWithSVG(banner, "", nil, d.Media("d.svg", svg(4))))
+
+	res := convertDeck(t, d, convert.Options{AssetsDir: "d_assets"})
+
+	if len(res.Warnings) != 1 {
+		t.Fatalf("warnings = %q, want one", res.Warnings)
+	}
+	w := res.Warnings[0]
+	if !strings.Contains(w, "4 images") || !strings.Contains(w, "2 small ones are saved but not placed in the deck") || !strings.Contains(w, "2 are shown as labelled boxes") {
+		t.Errorf("warning = %q, want '4 images ... 2 small ones ... 2 are shown as labelled boxes'", w)
+	}
+}
+
+func TestOneLargeSVGAmongIconsIsShownAsABoxInTheSingular(t *testing.T) {
+	svg := func(n int) []byte {
+		return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="1"/>`, n))
+	}
+	small := pptxtest.Frame{X: 914400, Y: 914400, W: 419100, H: 342900}
+	banner := pptxtest.Frame{X: 914400, Y: 914400, W: 6984295, H: 576290}
+	d := pptxtest.New()
+	d.AddSlide("titleOnly").Title("Mix").Add(
+		pptxtest.PictureWithSVG(small, "", nil, d.Media("a.svg", svg(1))),
+		pptxtest.PictureWithSVG(small, "", nil, d.Media("b.svg", svg(2))),
+		pptxtest.PictureWithSVG(banner, "", nil, d.Media("c.svg", svg(3))))
+
+	res := convertDeck(t, d, convert.Options{AssetsDir: "d_assets"})
+
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "1 is shown as a labelled box") {
+		t.Errorf("warnings = %q, want one saying '1 is shown as a labelled box'", res.Warnings)
+	}
+}
