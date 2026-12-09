@@ -52,6 +52,7 @@ func Deck(p *pptx.Presentation, opt Options) (Result, error) {
 			continue
 		}
 		chunk, notes := c.slideChunk(s, i+1)
+		c.warnUndrawn(i + 1)
 		chunks = append(chunks, chunk)
 		res.Slides++
 		res.Sources = append(res.Sources, i+1)
@@ -72,10 +73,84 @@ type converter struct {
 	p      *pptx.Presentation
 	opt    Options
 	assets map[pptx.ImageRef]string // image part -> file name, once it is written
+	// undrawn are the pictures of the slide being converted that tuipresent
+	// cannot draw, for one warning per format when the slide is done.
+	undrawn []undrawnPicture
 }
+
+// undrawnPicture is a picture in a format tuipresent cannot draw.
+type undrawnPicture struct {
+	name   string // the asset's file name
+	placed bool   // false for a small one, saved but left out of the deck
+}
+
+// iconMax is the largest share of the slide's width and height a picture can
+// take and still be an icon. An icon tuipresent cannot draw is saved but not
+// placed: a labelled box for each would bury the slide.
+const iconMax = 0.12
 
 // drawable are the image formats tuipresent can show.
 var drawable = map[string]bool{"png": true, "jpg": true, "gif": true}
+
+// warnUndrawn gives the slide at position n one warning for each format of
+// picture that tuipresent cannot draw, and starts the next slide's list.
+func (c *converter) warnUndrawn(n int) {
+	var formats []string // by first use
+	byFormat := map[string][]undrawnPicture{}
+	seen := map[string]bool{}
+	for _, u := range c.undrawn {
+		if seen[u.name] {
+			continue
+		}
+		seen[u.name] = true
+		ext := strings.TrimPrefix(path.Ext(u.name), ".")
+		if _, ok := byFormat[ext]; !ok {
+			formats = append(formats, ext)
+		}
+		byFormat[ext] = append(byFormat[ext], u)
+	}
+	c.undrawn = nil
+	for _, ext := range formats {
+		c.warn(n, "%s", undrawnWarning(ext, byFormat[ext]))
+	}
+}
+
+// undrawnWarning says which pictures of one format tuipresent cannot draw, and
+// what became of them.
+func undrawnWarning(ext string, pics []undrawnPicture) string {
+	format := strings.ToUpper(ext) + " format"
+	if ext == "bin" {
+		format = "an unrecognised format"
+	}
+	var names []string
+	small := 0
+	for i, u := range pics {
+		if i < 3 {
+			names = append(names, u.name)
+		}
+		if !u.placed {
+			small++
+		}
+	}
+	list := strings.Join(names, ", ")
+	if len(pics) > 3 {
+		list += fmt.Sprintf(" and %d more", len(pics)-3)
+	}
+	if len(pics) == 1 {
+		if small == 1 {
+			return fmt.Sprintf("%s is in %s, which tuipresent cannot draw; it is small, so it is saved but not placed in the deck", list, format)
+		}
+		return fmt.Sprintf("%s is in %s, which tuipresent cannot draw; it is shown as a labelled box", list, format)
+	}
+	var fate []string
+	if small > 0 {
+		fate = append(fate, fmt.Sprintf("%d small ones are saved but not placed in the deck", small))
+	}
+	if placed := len(pics) - small; placed > 0 {
+		fate = append(fate, fmt.Sprintf("%d are shown as labelled boxes", placed))
+	}
+	return fmt.Sprintf("%d images are in %s, which tuipresent cannot draw (%s); %s", len(pics), format, list, strings.Join(fate, ", "))
+}
 
 // pictureBlock is the image line for a picture, or "" if it has no image to
 // show. Each image part becomes one asset, numbered in order of first use. The
@@ -100,8 +175,12 @@ func (c *converter) pictureBlock(sh pptx.Shape, n int) string {
 		name = fmt.Sprintf("image%02d.%s", len(c.res.Assets)+1, ext)
 		c.assets[sh.Picture.Ref] = name
 		c.res.Assets = append(c.res.Assets, Asset{Name: name, Data: data})
-		if !drawable[ext] {
-			c.warn(n, "%s is not a PNG, JPEG or GIF; tuipresent shows it as a labelled box", name)
+	}
+	if ext := strings.TrimPrefix(path.Ext(name), "."); !drawable[ext] {
+		icon := sh.HasFrame && sh.Frame.Width <= iconMax && sh.Frame.Height <= iconMax
+		c.undrawn = append(c.undrawn, undrawnPicture{name: name, placed: !icon})
+		if icon {
+			return ""
 		}
 	}
 	alt := ""

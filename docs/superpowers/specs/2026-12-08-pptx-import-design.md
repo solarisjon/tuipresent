@@ -121,8 +121,8 @@ Always the multi-line form (`<!-- speaker_note:`, text, `-->`). Notes use the bo
 ### 5.6 Images
 
 - PNG, JPEG, GIF: written as they are.
-- SVG: PowerPoint stores a PNG fallback in `a:blip r:embed` and the SVG in `asvg:svgBlip`. Use the PNG.
-- EMF, WMF, TIFF, BMP, WebP, HEIC: the file is written, referenced, and a warning issued (`sips` and `rsvg-convert` fail on EMF and WMF; only `soffice` converts them, as an uncropped page). tuipresent shows a labelled box for an image it cannot decode.
+- SVG: PowerPoint stores a PNG fallback in `a:blip r:embed` and the SVG in `asvg:svgBlip`. Use the PNG. Some icons have no fallback (the blip has no `r:embed`); then the SVG itself is the picture, and falls under the next rule.
+- EMF, WMF, TIFF, BMP, WebP, HEIC and SVG-only pictures: the file is written and a warning issued, one per slide and format that names up to three files and counts the rest. A picture that is small both ways (at most 12% of the slide's width and height: an icon) is not placed in the deck; the others are referenced (`sips` and `rsvg-convert` fail on EMF and WMF; only `soffice` converts them, as an uncropped page). tuipresent shows a labelled box for an image it cannot decode.
 - Line: `![image:width:N%](deck_assets/image01.png)` where N is the picture's frame width over the slide width, rounded, from 10 to 100. A picture whose frame is not on the slide (a picture placeholder that inherits its frame from the layout) gets no width attribute and an empty alt. Without the attribute a 0.6-inch icon scales to about 19 rows and pushes the text off the slide. The width attribute replaces the alt text in the label (tuipresent §9.3), so alt text is not carried over; an undecodable image is labelled with its file name.
 - The same part referenced twice, even from different slides, is written once. Files are numbered in order of first reference across the deck (`image01`, `image02`, ...), and the reference path is `Options.AssetsDir` plus the file name, relative to the deck.
 

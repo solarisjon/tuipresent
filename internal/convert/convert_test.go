@@ -2,6 +2,7 @@ package convert_test
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/png"
 	"reflect"
@@ -658,5 +659,96 @@ func TestSubtitleParagraphsKeepTheirFormattingAndLinks(t *testing.T) {
 	want := "<!-- jump_to_middle -->\n\nHello\n===\n\nLine one\n\nLine **two** [site](https://x.com)\n"
 	if res.Markdown != want {
 		t.Errorf("markdown:\n%q\nwant:\n%q", res.Markdown, want)
+	}
+}
+
+// Modern PowerPoint decks are full of SVG icons that tuipresent cannot draw.
+// One warning per slide and format says so; the tiny ones are kept in the assets
+// but not placed, since a labelled box for each would bury the slide.
+func TestSmallUndrawableIconsAreSavedNotPlacedAndWarnedOncePerSlide(t *testing.T) {
+	svg := func(n int) []byte {
+		return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="1"/>`, n))
+	}
+	emf, icon := emfBytes(), pngBytes(7)
+	small := pptxtest.Frame{X: 914400, Y: 914400, W: 419100, H: 342900} // 33 x 27 pt on a 960 x 540 pt slide
+	d := pptxtest.New()
+	s1, s2, s3 := d.Media("a.svg", svg(1)), d.Media("b.svg", svg(2)), d.Media("c.svg", svg(3))
+	mEMF, mPNG := d.Media("diagram.emf", emf), d.Media("icon.png", icon)
+	d.AddSlide("titleOnly").Title("Icons").Add(
+		pptxtest.PictureWithSVG(small, "", nil, s1),
+		pptxtest.PictureWithSVG(small, "", nil, s2),
+		pptxtest.PictureWithSVG(small, "", nil, s3),
+		pptxtest.PictureWithSVG(small, "", nil, s1), // the same icon twice on one slide counts once
+		pptxtest.Picture(small, "", mPNG),
+		pptxtest.Picture(pptxtest.Frame{X: 914400, Y: 914400, W: 6096000, H: 3000000}, "", mEMF))
+	d.AddSlide("titleOnly").Title("Again").Add(pptxtest.PictureWithSVG(small, "", nil, s1)) // the same icon on another slide
+
+	res := convertDeck(t, d, convert.Options{AssetsDir: "d_assets"})
+
+	want := `Icons
+===
+
+![image:width:10%](d_assets/image04.png)
+
+![image:width:50%](d_assets/image05.emf)
+
+<!-- end_slide -->
+
+Again
+===
+`
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if got, want := strings.Join(names(res.Assets), ","), "image01.svg,image02.svg,image03.svg,image04.png,image05.emf"; got != want {
+		t.Errorf("assets = %s, want %s", got, want)
+	}
+	if len(res.Warnings) != 3 {
+		t.Fatalf("warnings = %q, want one for SVG and one for EMF on slide 1, and one for SVG on slide 2", res.Warnings)
+	}
+	svg1, emf1, svg2 := res.Warnings[0], res.Warnings[1], res.Warnings[2]
+	if !strings.HasPrefix(svg1, "slide 1: ") || !strings.Contains(svg1, "3 images") || !strings.Contains(svg1, "SVG") ||
+		!strings.Contains(svg1, "image01.svg") || !strings.Contains(svg1, "not placed") {
+		t.Errorf("SVG warning = %q, want 'slide 1: 3 images ... SVG ... image01.svg ... not placed'", svg1)
+	}
+	if !strings.HasPrefix(emf1, "slide 1: ") || !strings.Contains(emf1, "image05.emf") || !strings.Contains(emf1, "EMF") || strings.Contains(emf1, "not placed") {
+		t.Errorf("EMF warning = %q, want 'slide 1: image05.emf is EMF ... labelled box', and not 'not placed'", emf1)
+	}
+	if !strings.HasPrefix(svg2, "slide 2: ") || !strings.Contains(svg2, "image01.svg") {
+		t.Errorf("slide 2 warning = %q, want 'slide 2: ... image01.svg ...'", svg2)
+	}
+}
+
+func TestAManyIconsWarningNamesThreeAndCountsTheRest(t *testing.T) {
+	small := pptxtest.Frame{X: 914400, Y: 914400, W: 419100, H: 342900}
+	d := pptxtest.New()
+	slide := d.AddSlide("titleOnly").Title("Many")
+	for i := 1; i <= 5; i++ {
+		m := d.Media(fmt.Sprintf("i%d.svg", i), []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="1"/>`, i)))
+		slide.Add(pptxtest.PictureWithSVG(small, "", nil, m))
+	}
+
+	res := convertDeck(t, d, convert.Options{AssetsDir: "d_assets"})
+
+	if len(res.Warnings) != 1 {
+		t.Fatalf("warnings = %q, want one", res.Warnings)
+	}
+	w := res.Warnings[0]
+	if !strings.Contains(w, "5 images") || !strings.Contains(w, "image01.svg, image02.svg, image03.svg and 2 more") || !strings.Contains(w, "5 small ones") {
+		t.Errorf("warning = %q, want '5 images ... image01.svg, image02.svg, image03.svg and 2 more ... 5 small ones ...'", w)
+	}
+}
+
+// A picture is an icon only if it is small both ways: a tall narrow one is a
+// drawing, and is placed.
+func TestATallNarrowUndrawablePictureIsNotAnIcon(t *testing.T) {
+	d := pptxtest.New()
+	m := d.Media("rule.svg", []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="9"/>`))
+	d.AddSlide("titleOnly").Title("Tall").Add(pptxtest.PictureWithSVG(pptxtest.Frame{X: 914400, Y: 914400, W: 254000, H: 3810000}, "", nil, m)) // 20 x 300 pt
+
+	res := convertDeck(t, d, convert.Options{AssetsDir: "d_assets"})
+
+	if want := "Tall\n===\n\n![image:width:10%](d_assets/image01.svg)\n"; res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
 }
