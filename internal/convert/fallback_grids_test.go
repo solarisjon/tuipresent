@@ -175,3 +175,56 @@ func TestGroupsInDifferentColumnsThatOverlapAcrossAreNotColumnAligned(t *testing
 		})
 	}
 }
+
+func TestAnIrregularGridOfFourColumnsIsOneColumnLayoutOfFour(t *testing.T) {
+	// Four columns of cards, the first with a second card under it, so the rows
+	// differ (four cards, then one) and the grid is not regular.
+	shapes := []pptxtest.Shape{text(20, 20, 600, 50, 40, "Four")}
+	for i, name := range []string{"Ant", "Bee", "Cat", "Dog"} {
+		x := 20 + 235*float64(i)
+		shapes = append(shapes, card(x, 100, 215, 100), text(x+10, 110, 195, 30, 16, name+" top"), text(x+10, 150, 195, 30, 16, name+" bottom"))
+	}
+	shapes = append(shapes, card(20, 220, 215, 100), text(30, 230, 195, 30, 16, "Elk top"), text(30, 270, 195, 30, 16, "Elk bottom"))
+
+	res := slideOf(t, shapes...)
+
+	want := "Four\n===\n\n<!-- column_layout: [1, 1, 1, 1] -->\n\n" +
+		"<!-- column: 0 -->\n\nAnt top\n\nAnt bottom\n\nElk top\n\nElk bottom\n\n" +
+		"<!-- column: 1 -->\n\nBee top\n\nBee bottom\n\n" +
+		"<!-- column: 2 -->\n\nCat top\n\nCat bottom\n\n" +
+		"<!-- column: 3 -->\n\nDog top\n\nDog bottom\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+}
+
+func TestGroupsApartButNotLevelWithEachOtherAreNotColumns(t *testing.T) {
+	// The second stack is to the right of the first, with room between them, but
+	// starts below where the first ends: a diagonal, not columns.
+	res := slideOf(t,
+		text(50, 20, 600, 50, 36, "Diagonal"),
+		text(50, 100, 300, 40, 20, "Left one"), text(50, 140, 300, 40, 20, "Left two"),
+		text(500, 220, 300, 40, 20, "Right one"), text(500, 260, 300, 40, 20, "Right two"))
+
+	want := "Diagonal\n===\n\nLeft one\n\nLeft two\n\nRight one\n\nRight two\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+}
+
+func TestATextBoxBelongsToTheCardThatHoldsTheCentreOfItsFrame(t *testing.T) {
+	// The first box of the left card starts 10 pt above its panel but is centred
+	// inside it, so both cards have two boxes. The note under the left card is in
+	// the same column but outside the panel, so it is not part of the card.
+	res := slideOf(t,
+		text(50, 20, 600, 50, 40, "Frames"),
+		card(50, 150, 400, 100), text(60, 140, 380, 40, 16, "ALPHA"), text(60, 190, 380, 40, 16, "first"),
+		card(500, 150, 400, 100), text(510, 160, 380, 30, 16, "BRAVO"), text(510, 200, 380, 30, 16, "second"),
+		text(60, 300, 380, 30, 16, "Note below"))
+
+	want := "Frames\n===\n\n<!-- column_layout: [1, 1] -->\n\n<!-- column: 0 -->\n\nALPHA\n\nfirst\n\n<!-- column: 1 -->\n\nBRAVO\n\nsecond\n\n" +
+		"<!-- reset_layout -->\n\nNote below\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+}

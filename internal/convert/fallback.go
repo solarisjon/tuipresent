@@ -96,7 +96,7 @@ func usesFallback(s pptx.Slide) bool {
 	return hasTextBox
 }
 
-// role is what the fallback layer decided a text box is.
+// role is what the fallback layer decided an item is.
 type role int
 
 const (
@@ -698,8 +698,8 @@ func cards(shapes, items []*placed, slide pptx.Size) []group {
 	return groups
 }
 
-// stacks groups text boxes (in reading order) that are in one column, and keeps
-// the groups of two or more: a lone box is a line of its own, not a column.
+// stacks groups items (in reading order) that are in one column, and keeps the
+// groups of two or more: a lone item is a line of its own, not a column.
 func stacks(items []*placed, slide pptx.Size) []group {
 	var cols [][]*placed
 next:
@@ -829,8 +829,8 @@ func boldBlocks(paras []pptx.Paragraph) []string {
 	return blocks
 }
 
-// inStack reports whether another text box has the font size of p and
-// is in its column: p is one line of a stack, not a line of its own.
+// inStack reports whether another item has the font size of p and is in its
+// column: p is one line of a stack, not a line of its own.
 func inStack(p *placed, shapes []*placed, slide pptx.Size) bool {
 	for _, q := range shapes {
 		if q != p && q.isText() && equalSize(p.size, q.size) && sameColumn(p, q, slide) {
