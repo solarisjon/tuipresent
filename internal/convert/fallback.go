@@ -1,7 +1,6 @@
 package convert
 
 import (
-	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -53,9 +52,9 @@ const (
 	// cardMaxArea: a filled rectangle behind text is a card only if it covers at
 	// most this share of the slide (a background panel is not a card).
 	cardMaxArea = 0.35
-	// maxColumns is the most column groups tuipresent lays out in one row; more
-	// is refused (they would not fit, 15 cells each at 80 columns, and the
-	// reading order is anyone's guess).
+	// maxColumns is the most columns of groups tuipresent lays out in one layout
+	// (they would not fit: 15 cells each at 80 columns); more groups are written
+	// one after another.
 	maxColumns = 4
 
 	// markerMax: a bullet marker is a filled shape at most this share of H on a side.
@@ -206,6 +205,10 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 				if !p.row.written { // at its first item in reading order
 					p.row.written = true
 					emit()
+					if p.row.plain {
+						w.body(p.row.blocks()[0]...)
+						continue
+					}
 					if w.resetPending { // a row right after a row: a spacer keeps them aligned
 						w.body("&#8203;")
 					}
@@ -324,9 +327,7 @@ func classify(shapes []*placed, slide pptx.Size) (refusal string) {
 	if refusal := claimHeading(shapes, slide); refusal != "" {
 		return refusal
 	}
-	if refusal := claimColumns(shapes, slide); refusal != "" {
-		return refusal
-	}
+	claimColumns(shapes, slide)
 	claimBullets(shapes, slide)
 	return ""
 }
@@ -471,9 +472,11 @@ func (g group) alignedWith(h group, slide pptx.Size) bool {
 }
 
 // columnRow is a column layout: each column holds groups, from top to bottom.
-// A row of a regular grid has one group per column.
+// A row of a regular grid has one group per column. A plain one has a single
+// column that is not laid out: its groups are just written one after another.
 type columnRow struct {
 	columns [][]group // left to right
+	plain   bool
 	written bool
 }
 
@@ -514,12 +517,14 @@ func itemBlocks(items []*placed) []string {
 }
 
 // claimColumns finds the groups of text (cards, or stacks of text boxes) that sit
-// side by side and lays them out as columns. A grid with the same number of
-// groups, two to four, in every row, aligned from row to row, is one column
-// layout per row. Any other groups whose left edges fall into two to four columns
-// are one column layout, each column holding its groups from top to bottom. A
-// slide with a row of more than maxColumns is refused.
-func claimColumns(shapes []*placed, slide pptx.Size) (refusal string) {
+// side by side and lays them out as columns, in this order. A grid with the same
+// number of groups, two to four, in every row, aligned from row to row, is one
+// column layout per row. Other groups whose left edges fall into two to
+// maxColumns columns that are level with each other for part of their height are
+// one column layout, each column holding its groups from top to bottom. Anything
+// else (a stack of cards, a row of five, a staggered grid) is not laid out: the
+// groups are written one after another in reading order by bands.
+func claimColumns(shapes []*placed, slide pptx.Size) {
 	var rest []*placed
 	for _, p := range shapes {
 		if p.isText() && p.role == roleParagraph {
@@ -531,7 +536,7 @@ func claimColumns(shapes []*placed, slide pptx.Size) (refusal string) {
 		groups = stacks(rest, slide)
 	}
 	if len(groups) < 2 {
-		return ""
+		return
 	}
 	rows := rowsOf(groups)
 	var layouts []*columnRow
@@ -547,11 +552,7 @@ func claimColumns(shapes []*placed, slide pptx.Size) (refusal string) {
 	case len(cols) <= maxColumns && sideBySide(cols):
 		layouts = append(layouts, &columnRow{columns: cols})
 	default:
-		for _, row := range rows {
-			if len(row) > maxColumns {
-				return fmt.Sprintf("there are more than %d column groups in a row", maxColumns)
-			}
-		}
+		layouts = append(layouts, &columnRow{columns: [][]group{inBandOrder(groups)}, plain: true})
 	}
 	for _, r := range layouts {
 		for _, col := range r.columns {
@@ -562,7 +563,6 @@ func claimColumns(shapes []*placed, slide pptx.Size) (refusal string) {
 			}
 		}
 	}
-	return ""
 }
 
 // isRegular reports whether rows of groups are a regular grid: every row has the
@@ -584,6 +584,19 @@ func isRegular(rows [][]group, slide pptx.Size) bool {
 		}
 	}
 	return true
+}
+
+// inBandOrder puts groups in reading order by bands, as inBands does boxes.
+func inBandOrder(groups []group) []group {
+	ext := make([]extent, len(groups))
+	for i, g := range groups {
+		ext[i] = extent{top: g.top, bottom: g.bottom, left: g.left}
+	}
+	var out []group
+	for _, i := range bandOrder(ext) {
+		out = append(out, groups[i])
+	}
+	return out
 }
 
 // sideBySide reports whether two groups in different columns are level with each

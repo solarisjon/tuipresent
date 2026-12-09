@@ -3,7 +3,6 @@ package convert_test
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/solarisjon/tuipresent/internal/convert"
@@ -93,7 +92,9 @@ func TestColumnGroupsNeedNotShareAPatternOfFontSizes(t *testing.T) {
 	}
 }
 
-func TestMoreThanFourColumnGroupsInARowAreRefused(t *testing.T) {
+// Changed from TestMoreThanFourColumnGroupsInARowAreRefused: five groups in a row
+// are not refused; they are written one after another, with no column layout.
+func TestMoreThanFourColumnGroupsInARowAreWrittenOneAfterTheOther(t *testing.T) {
 	shapes := []pptxtest.Shape{text(20, 40, 600, 60, 50, "Stats")}
 	for i, name := range []string{"one", "two", "three", "four", "five"} {
 		shapes = append(shapes, stat(20+float64(i)*190, fmt.Sprint(i+1), 18, "cap "+name)...)
@@ -101,12 +102,12 @@ func TestMoreThanFourColumnGroupsInARowAreRefused(t *testing.T) {
 
 	res := slideOf(t, shapes...)
 
-	want := "Stats\n\n1\n\n2\n\n3\n\n4\n\n5\n\ncap one\n\ncap two\n\ncap three\n\ncap four\n\ncap five\n"
+	want := "Stats\n===\n\n1\n\ncap one\n\n2\n\ncap two\n\n3\n\ncap three\n\n4\n\ncap four\n\n5\n\ncap five\n"
 	if res.Markdown != want {
 		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
-	if len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], "slide 1: ") || !strings.Contains(res.Warnings[0], "more than 4") {
-		t.Errorf("warnings = %q, want exactly one 'slide 1: ... more than 4 ...'", res.Warnings)
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
 	}
 }
 

@@ -97,3 +97,49 @@ func TestStacksOfTextBoxesStartingAtDifferentHeightsAreColumnsWhileTheyOverlapIn
 		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
 }
+
+func TestAGridWhoseSecondRowIsShiftedIsNotRegularAndIsWrittenOneGroupAfterTheOther(t *testing.T) {
+	// Three stacks of two boxes in each of two rows. The second row starts 20 pt
+	// to the right of the first, so the rows do not line up and there are six
+	// columns by left edge: too many for a column layout.
+	shapes := []pptxtest.Shape{text(50, 20, 600, 50, 40, "Shifted")}
+	names := [][]string{{"Ant", "Bee"}, {"Cat", "Dog"}, {"Elk", "Fox"}, {"Gnu", "Hen"}, {"Ibis", "Jay"}, {"Kiwi", "Lynx"}}
+	for i, pair := range names {
+		x := 50 + 300*float64(i%3) + 20*float64(i/3)
+		y := 100 + 120*float64(i/3)
+		shapes = append(shapes, text(x, y, 200, 40, 16, pair[0]), text(x, y+50, 200, 40, 16, pair[1]))
+	}
+
+	res := slideOf(t, shapes...)
+
+	want := "Shifted\n===\n\nAnt\n\nBee\n\nCat\n\nDog\n\nElk\n\nFox\n\nGnu\n\nHen\n\nIbis\n\nJay\n\nKiwi\n\nLynx\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
+	}
+}
+
+func TestGroupsWrittenOneAfterTheOtherAreReadInBandsNotInRows(t *testing.T) {
+	// Five stacks of two boxes. The first is tall, so the others are all in its
+	// band and are read left to right, though the second starts lower than the
+	// third, fourth and fifth, which are in an earlier row.
+	shapes := []pptxtest.Shape{
+		text(20, 20, 400, 50, 40, "Bands"),
+		text(20, 100, 150, 40, 16, "One top"), text(20, 140, 150, 300, 16, "One bottom"),
+	}
+	for i, y := range []float64{160, 110, 120, 130} {
+		x := 200 + 180*float64(i)
+		name := []string{"Two", "Three", "Four", "Five"}[i]
+		shapes = append(shapes, text(x, y, 150, 40, 16, name+" top"), text(x, y+50, 150, 40, 16, name+" bottom"))
+	}
+
+	res := slideOf(t, shapes...)
+
+	want := "Bands\n===\n\nOne top\n\nOne bottom\n\nTwo top\n\nTwo bottom\n\nThree top\n\nThree bottom\n\n" +
+		"Four top\n\nFour bottom\n\nFive top\n\nFive bottom\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+}

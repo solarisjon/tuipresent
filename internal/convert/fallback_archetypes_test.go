@@ -186,6 +186,7 @@ func TestTheArchetypesConvertIdenticallyWhenRescaledOrReordered(t *testing.T) {
 		want  string
 	}{
 		{"A3 two cards and a note", a3(), a3Want},
+		{"A4 numbered rows", a4(), a4Want},
 		{"A5 irregular grid", a5(), a5Want},
 	}
 	perturbations := []struct {
@@ -210,5 +211,43 @@ func TestTheArchetypesConvertIdenticallyWhenRescaledOrReordered(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// a4 is numbered rows: a caption, then two full-width cards, each a number badge
+// and a heading on the left, a rule, and two bullets on the right.
+func a4() []spec {
+	specs := []spec{
+		boxSpec(43, 26, 691, 68, para(31, "Use your time well")),
+		boxSpec(43, 105, 874, 30, para(15, "About four hours a month:")),
+	}
+	rows := []struct{ n, heading, a, b string }{
+		{"1", "Connect with peers", "Join a huddle", "Compare notes"},
+		{"2", "Surface wins", "Capture one win", "Flag friction"},
+	}
+	for r, row := range rows {
+		y0 := 143 + 88*float64(r)
+		specs = append(specs,
+			rectSpec(43, y0, 874, 79),
+			boxSpec(57, y0+16, 47, 47, para(18, row.n)),
+			boxSpec(119, y0, 264, 79, para(16, row.heading)),
+			rectSpec(395, y0+14, 1, 50),
+			boxSpec(409, y0, 489, 79, realBullet(12, row.a), realBullet(12, row.b)))
+	}
+	return specs
+}
+
+const a4Want = "Use your time well\n===\n\nAbout four hours a month:\n\n1\n\nConnect with peers\n\n* Join a huddle\n* Compare notes\n\n" +
+	"2\n\nSurface wins\n\n* Capture one win\n* Flag friction\n"
+
+func TestAStackOfFullWidthCardsIsSequentialParagraphsInBandOrder(t *testing.T) {
+	// A4: one card per row, all at one left edge: no columns and no spacer.
+	res := slideOf(t, build(a4(), asSampled, false)...)
+
+	if res.Markdown != a4Want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, a4Want)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
 	}
 }
