@@ -29,3 +29,24 @@ func TestACoverWithATitleAndASubtitleInOneTextBoxIsATitleAndASubtitle(t *testing
 		t.Errorf("warnings = %q, want none", res.Warnings)
 	}
 }
+
+func TestTypedBulletsInOneTextBoxThenACalloutAreAListAndTwoParagraphs(t *testing.T) {
+	// A2: a rule under the title, a box of two typed bullets, and a callout (a
+	// panel with a heading and a sentence, 16 pt and 17 pt).
+	res := slideOf(t,
+		text(50, 30, 864, 50, 28, "Why we asked"),
+		card(50, 85, 108, 4),
+		pptxtest.TextBox(frame(50, 115, 864, 230),
+			sized("•  First point of the program.", 17), sized("•  Second point, a little longer than the first.", 17)),
+		card(50, 342, 864, 108),
+		pptxtest.TextBox(frame(72, 359, 821, 79), sized("Success today", 16), sized("Hear how you see the culture.", 17)))
+
+	want := "Why we asked\n===\n\n* First point of the program.\n* Second point, a little longer than the first.\n\n" +
+		"Success today\n\nHear how you see the culture.\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
+	}
+}

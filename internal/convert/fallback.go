@@ -132,13 +132,14 @@ type placed struct {
 
 func (p *placed) isText() bool { return p.box != nil }
 
-// textItems are the items of a text box: one per non-blank paragraph, each with
-// its own font size, in order. An item starts where the paragraphs before it end,
+// textItems are the items of a text box: one per non-blank paragraph (a typed
+// bullet already read, see typedBullet), each with its own font size, in order. An item starts where the paragraphs before it end,
 // each taking as many lines as its estimated width needs at the box's width.
 func textItems(sh pptx.Shape, box *textBox) []*placed {
 	var items []*placed
 	top := box.top
 	for _, para := range sh.Paragraphs {
+		para = typedBullet(para)
 		text := strings.TrimSpace(paragraphText(para))
 		if text == "" {
 			continue
