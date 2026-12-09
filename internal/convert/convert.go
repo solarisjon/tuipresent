@@ -325,6 +325,7 @@ func textBlocks(paras []pptx.Paragraph) []string {
 	var blocks []string
 	var list listWriter
 	for _, para := range paras {
+		para = typedBullet(para)
 		text := inlineMarkdown(para, EscapeBody, true)
 		switch {
 		case strings.TrimSpace(text) == "":

@@ -184,6 +184,16 @@ func TestAQuoteMarkWithNothingAfterItIsJustText(t *testing.T) {
 	}
 }
 
+func TestAQuoteWithNoAttributionIsStillAQuote(t *testing.T) {
+	res := slideOf(t,
+		text(100, 40, 100, 120, 80, "“"),
+		text(100, 160, 700, 60, 30, "To be or not to be."))
+
+	if want := "*“To be or not to be.”*\n"; res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+}
+
 func TestAQuoteOfSeveralParagraphsIsQuotedOnceAndItsMarkupSurvives(t *testing.T) {
 	d := pptxtest.New()
 	d.AddSlide("titleOnly").Add(

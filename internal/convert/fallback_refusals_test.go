@@ -157,32 +157,19 @@ func TestASlideWithAConnectorIsADiagramAndIsRefused(t *testing.T) {
 	oneWarning(t, res.Warnings, "connector")
 }
 
-func TestATextBoxWithParagraphsOfDifferentSizesIsRefused(t *testing.T) {
-	cases := []struct {
-		name    string
-		second  float64
-		want    string
-		refused bool
-	}{
-		{"30 pt and 16 pt", 16, "Title\n\nHeading line\n\nsmall print\n", true},
-		{"30 pt and 30 pt", 30, "Title\n===\n\nHeading line\n\nsmall print\n", false},
-		{"30 pt and 29 pt", 29, "Title\n===\n\nHeading line\n\nsmall print\n", false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			res := slideOf(t,
-				text(50, 20, 400, 60, 50, "Title"),
-				pptxtest.TextBox(frame(50, 200, 400, 100), sized("Heading line", 30), sized("small print", c.second)))
+// Changed from TestATextBoxWithParagraphsOfDifferentSizesIsRefused: a text box
+// that mixes font sizes is no longer refused; each paragraph is an item of its own.
+func TestATextBoxWithParagraphsOfDifferentSizesIsNotRefused(t *testing.T) {
+	res := slideOf(t,
+		text(50, 20, 400, 60, 50, "Title"),
+		pptxtest.TextBox(frame(50, 200, 400, 100), sized("Heading line", 30), sized("small print", 16)))
 
-			if res.Markdown != c.want {
-				t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, c.want)
-			}
-			if c.refused {
-				oneWarning(t, res.Warnings, "mix")
-			} else if len(res.Warnings) != 0 {
-				t.Errorf("warnings = %q, want none", res.Warnings)
-			}
-		})
+	want := "Title\n===\n\nHeading line\n\nsmall print\n"
+	if res.Markdown != want {
+		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
 	}
 }
 
