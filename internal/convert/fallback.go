@@ -468,11 +468,12 @@ type columnRow struct {
 	written bool
 }
 
-// blocks are the blocks of each column of the row: its items in reading order.
+// blocks are the blocks of each column of the row: its items in reading order
+// by bands.
 func (r *columnRow) blocks() [][]string {
 	cells := make([][]string, len(r.groups))
 	for i, g := range r.groups {
-		cells[i] = itemBlocks(g.items)
+		cells[i] = itemBlocks(inBands(g.items))
 	}
 	return cells
 }
