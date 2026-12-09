@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/solarisjon/tuipresent/internal/pptx"
 )
@@ -69,6 +70,14 @@ const (
 	// least this share of the smaller one. Boxes are often a little taller than
 	// their text, so the lines of a stack touch by a few points; that is not it.
 	overlapMin = 0.5
+
+	// lineHeight: a line of text is this many times its font size tall.
+	lineHeight = 1.2
+	// glyphWidth: a character is this many times its font size wide, on
+	// average. With lineHeight it estimates where each paragraph of a text box
+	// starts: the box's frame says where its text begins, not where each of its
+	// paragraphs does.
+	glyphWidth = 0.5
 )
 
 // usesFallback reports whether a slide goes to the fallback layer: it has no
@@ -102,19 +111,45 @@ const (
 	roleBullet      // a line with a marker beside it: a list item
 )
 
-// placed is a shape of the slide, with its position in points and, for a text
-// box, its text and font size.
+// textBox is a text box of the slide, in points. The paragraphs of a box are
+// its items.
+type textBox struct{ left, top, width, height float64 }
+
+// placed is a shape of the slide, or an item: one non-blank paragraph of a text
+// box. Positions are in points.
 type placed struct {
-	shape                    pptx.Shape
+	shape pptx.Shape
+	// A shape's frame. An item has its box's left edge and width, and a top
+	// estimated from the paragraphs before it in the box (see textItems).
 	left, top, width, height float64
-	text                     string  // the paragraphs of a text box, joined by a space
-	size                     float64 // the largest font size of a text box
-	mixed                    bool    // a text box whose paragraphs differ in font size
+	box                      *textBox       // the text box of an item; nil for any other shape
+	para                     pptx.Paragraph // the paragraph of an item
+	text                     string         // the text of an item
+	size                     float64        // the font size of an item
 	role                     role
-	row                      *columnRow // the row of columns the text box is in, if any
+	row                      *columnRow // the row of columns the item is in, if any
 }
 
-func (p *placed) isText() bool { return p.shape.Kind == pptx.ShapeTextBox }
+func (p *placed) isText() bool { return p.box != nil }
+
+// textItems are the items of a text box: one per non-blank paragraph, each with
+// its own font size, in order. An item starts where the paragraphs before it end,
+// each taking as many lines as its estimated width needs at the box's width.
+func textItems(sh pptx.Shape, box *textBox) []*placed {
+	var items []*placed
+	top := box.top
+	for _, para := range sh.Paragraphs {
+		text := strings.TrimSpace(paragraphText(para))
+		if text == "" {
+			continue
+		}
+		items = append(items, &placed{shape: sh, box: box, para: para, text: text, size: para.Size,
+			left: box.left, width: box.width, top: top})
+		lines := math.Max(1, math.Ceil(float64(utf8.RuneCountInString(text))*glyphWidth*para.Size/box.width))
+		top += para.Size * lineHeight * lines
+	}
+	return items
+}
 
 // fallbackChunk is the markdown of a slide without text placeholders, ending in
 // a newline, and whether it carries speaker notes.
@@ -126,16 +161,17 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 		case pptx.ShapeTextBox, pptx.ShapePicture, pptx.ShapeTable, pptx.ShapeSkipped, pptx.ShapeDecoration, pptx.ShapeConnector:
 			p := &placed{shape: sh, left: sh.Frame.X * size.Width, top: sh.Frame.Y * size.Height,
 				width: sh.Frame.Width * size.Width, height: sh.Frame.Height * size.Height}
-			if p.isText() {
-				p.text, p.size, p.mixed = textAndSize(sh)
-				if p.text == "" || offSlide(p, size) {
-					continue
+			if sh.Kind == pptx.ShapeTextBox {
+				box := &textBox{left: p.left, top: p.top, width: p.width, height: p.height}
+				if !offSlide(box, size) {
+					shapes = append(shapes, textItems(sh, box)...)
 				}
+				continue
 			}
 			shapes = append(shapes, p)
 		}
 	}
-	readingOrder(shapes)
+	shapes = readingOrder(shapes)
 	var w slideBlocks
 	if reason := classify(shapes, size); reason != "" {
 		c.warn(n, "%s, so the structure is not guessed; written as plain paragraphs in reading order", reason)
@@ -147,23 +183,25 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 	}
 	for _, p := range shapes {
 		if p.role == roleTitle {
-			w.add(c.titleBlock(p.shape, n)...)
+			w.add(c.titleBlock(pptx.Shape{Paragraphs: []pptx.Paragraph{p.para}}, n)...)
 		}
 	}
 	for _, p := range shapes {
 		if p.role == roleEyebrow || p.role == roleSubtitle {
-			w.add(subtitleBlocks(p.shape.Paragraphs)...)
+			w.add(subtitleBlocks([]pptx.Paragraph{p.para})...)
 		}
 	}
 	var list listWriter
+	var listBox *textBox         // the text box whose items the list being written holds
 	emit := func(bs ...string) { // a list ends where another block starts
 		w.body(append(list.finish(), bs...)...)
 	}
+	quoteWritten := false
 	for _, p := range shapes {
-		switch p.shape.Kind {
-		case pptx.ShapeTextBox:
+		switch {
+		case p.isText():
 			if p.row != nil {
-				if !p.row.written { // at its first text box in reading order
+				if !p.row.written { // at its first item in reading order
 					p.row.written = true
 					emit()
 					if w.resetPending { // a row right after a row: a spacer keeps them aligned
@@ -174,29 +212,46 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 				}
 				continue
 			}
+			text := inlineMarkdown(p.para, EscapeBody, true)
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
 			switch p.role {
 			case roleParagraph, roleAfterQuote:
-				emit(textBlocks(p.shape.Paragraphs)...)
-			case roleQuote:
-				emit(quoteBlocks(p.shape.Paragraphs)...)
-			case roleAttribution:
-				emit(boldBlocks(p.shape.Paragraphs)...)
-			case roleBullet:
-				for _, para := range p.shape.Paragraphs {
-					if text := inlineMarkdown(para, EscapeBody, true); text != "" {
-						list.item(0, pptx.Bullet{Kind: pptx.BulletChar}, text)
-					}
+				if p.para.Bullet.Kind == pptx.BulletNone {
+					emit(text)
+					break
 				}
+				if p.box != listBox { // the lists of two text boxes stay apart
+					emit()
+				}
+				list.item(p.para.Level, p.para.Bullet, text)
+				listBox = p.box
+			case roleQuote: // all of it, at its first item
+				if !quoteWritten {
+					quoteWritten = true
+					var paras []pptx.Paragraph
+					for _, q := range shapes {
+						if q.role == roleQuote {
+							paras = append(paras, q.para)
+						}
+					}
+					emit(quoteBlocks(paras)...)
+				}
+			case roleAttribution:
+				emit(boldBlocks([]pptx.Paragraph{p.para})...)
+			case roleBullet:
+				list.item(0, pptx.Bullet{Kind: pptx.BulletChar}, text)
 			}
-		case pptx.ShapePicture:
+		case p.shape.Kind == pptx.ShapePicture:
 			if line := c.pictureBlock(p.shape, n); line != "" {
 				emit(line)
 			}
-		case pptx.ShapeTable:
+		case p.shape.Kind == pptx.ShapeTable:
 			if p.shape.Table != nil && len(p.shape.Table.Rows) > 0 {
 				emit(tableBlock(p.shape.Table))
 			}
-		case pptx.ShapeSkipped:
+		case p.shape.Kind == pptx.ShapeSkipped:
 			c.warn(n, "%s skipped; tuipresent cannot show it", p.shape.SkipReason)
 		}
 	}
@@ -204,45 +259,49 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 	return w.chunk(s)
 }
 
-// offSlide reports whether the centre of a shape is off the slide. Such a shape
+// offSlide reports whether the centre of a text box is off the slide. Such a box
 // is not seen in the slide show; it is ignored.
-func offSlide(p *placed, slide pptx.Size) bool {
-	cx, cy := p.left+p.width/2, p.top+p.height/2
+func offSlide(b *textBox, slide pptx.Size) bool {
+	cx, cy := b.left+b.width/2, b.top+b.height/2
 	return cx < 0 || cx > slide.Width || cy < 0 || cy > slide.Height
 }
 
-// readingOrder sorts shapes top to bottom and, within a row, left to right. A
-// row is the shapes whose tops are within rowDY of the font size of the topmost,
-// so a box a point or two higher than its neighbour does not jump ahead of it.
-func readingOrder(shapes []*placed) {
-	sort.SliceStable(shapes, func(i, j int) bool { return shapes[i].top < shapes[j].top })
-	for start := 0; start < len(shapes); {
-		end := start + 1
-		for end < len(shapes) && shapes[end].top-shapes[start].top <= rowDY*shapes[start].size {
+// readingOrder sorts shapes top to bottom and, within a row, left to right. The
+// items of one text box stay together, in order, wherever the box goes: they
+// move as one unit placed by the box's frame. A row is the units whose tops are
+// within rowDY of the font size of the topmost, so a box a point or two higher
+// than its neighbour does not jump ahead of it.
+func readingOrder(shapes []*placed) []*placed {
+	var units [][]*placed
+	unitOf := map[*textBox]int{}
+	for _, p := range shapes {
+		if p.box != nil {
+			if i, ok := unitOf[p.box]; ok {
+				units[i] = append(units[i], p)
+				continue
+			}
+			unitOf[p.box] = len(units)
+		}
+		units = append(units, []*placed{p})
+	}
+	sort.SliceStable(units, func(i, j int) bool { return units[i][0].top < units[j][0].top })
+	var out []*placed
+	for start := 0; start < len(units); {
+		end, size := start+1, 0.0
+		for _, p := range units[start] {
+			size = max(size, p.size)
+		}
+		for end < len(units) && units[end][0].top-units[start][0].top <= rowDY*size {
 			end++
 		}
-		row := shapes[start:end]
-		sort.SliceStable(row, func(i, j int) bool { return row[i].left < row[j].left })
+		row := units[start:end]
+		sort.SliceStable(row, func(i, j int) bool { return row[i][0].left < row[j][0].left })
+		for _, u := range row {
+			out = append(out, u...)
+		}
 		start = end
 	}
-}
-
-// textAndSize is the text of a text box (its non-blank paragraphs joined by a
-// space), its font size, the largest of its paragraphs, and whether its
-// paragraphs differ in size.
-func textAndSize(sh pptx.Shape) (text string, size float64, mixed bool) {
-	var parts []string
-	smallest := 0.0
-	for _, para := range sh.Paragraphs {
-		if t := strings.TrimSpace(paragraphText(para)); t != "" {
-			parts = append(parts, t)
-			size = max(size, para.Size)
-			if smallest == 0 || para.Size < smallest {
-				smallest = para.Size
-			}
-		}
-	}
-	return strings.Join(parts, " "), size, !equalSize(size, smallest)
+	return out
 }
 
 // classify decides what the text boxes are, in reading order, and says why it
@@ -254,9 +313,6 @@ func classify(shapes []*placed, slide pptx.Size) (refusal string) {
 	for _, p := range shapes {
 		if p.shape.Kind == pptx.ShapeConnector {
 			return "the slide has connectors, so it is a diagram"
-		}
-		if p.mixed {
-			return "a text box mixes font sizes"
 		}
 	}
 	claimQuote(shapes, slide)
@@ -273,12 +329,24 @@ func classify(shapes []*placed, slide pptx.Size) (refusal string) {
 	return ""
 }
 
-// overlapping reports whether two text boxes lie over each other. The dropped
-// quotation mark of a quote is not counted.
+// overlapping reports whether two text boxes lie over each other. A box that
+// holds only the dropped quotation mark of a quote is not counted.
 func overlapping(shapes []*placed) bool {
-	for i, a := range shapes {
-		for _, b := range shapes[i+1:] {
-			if !a.isText() || !b.isText() || a.role == roleGlyph || b.role == roleGlyph {
+	var boxes []*textBox
+	dropped := map[*textBox]bool{} // boxes whose every item is the quotation mark
+	for _, p := range shapes {
+		if !p.isText() {
+			continue
+		}
+		if _, seen := dropped[p.box]; !seen {
+			boxes = append(boxes, p.box)
+			dropped[p.box] = true
+		}
+		dropped[p.box] = dropped[p.box] && p.role == roleGlyph
+	}
+	for i, a := range boxes {
+		for _, b := range boxes[i+1:] {
+			if dropped[a] || dropped[b] {
 				continue
 			}
 			w := min(a.left+a.width, b.left+b.width) - max(a.left, b.left)
@@ -399,16 +467,37 @@ type columnRow struct {
 	written bool
 }
 
-// blocks are the blocks of each column of the row: its text boxes in reading
-// order, each as paragraphs of its own.
+// blocks are the blocks of each column of the row: its items in reading order.
 func (r *columnRow) blocks() [][]string {
 	cells := make([][]string, len(r.groups))
 	for i, g := range r.groups {
-		for _, p := range g.items {
-			cells[i] = append(cells[i], textBlocks(p.shape.Paragraphs)...)
-		}
+		cells[i] = itemBlocks(g.items)
 	}
 	return cells
+}
+
+// itemBlocks writes items as markdown blocks: consecutive list items of one text
+// box form one list, every other item is a block of its own.
+func itemBlocks(items []*placed) []string {
+	var blocks []string
+	var list listWriter
+	var box *textBox
+	for _, p := range items {
+		text := inlineMarkdown(p.para, EscapeBody, true)
+		switch {
+		case strings.TrimSpace(text) == "":
+		case p.para.Bullet.Kind != pptx.BulletNone:
+			if p.box != box {
+				blocks = append(blocks, list.finish()...)
+			}
+			list.item(p.para.Level, p.para.Bullet, text)
+			box = p.box
+		default:
+			blocks = append(blocks, list.finish()...)
+			blocks = append(blocks, text)
+		}
+	}
+	return append(blocks, list.finish()...)
 }
 
 // claimColumns finds the stacks of text boxes that sit side by side and puts
@@ -465,7 +554,7 @@ func cards(shapes, items []*placed, slide pptx.Size) []group {
 	}
 	inside := map[*placed][]*placed{}
 	for _, t := range items {
-		cx, cy := t.left+t.width/2, t.top+t.height/2
+		cx, cy := t.box.left+t.box.width/2, t.box.top+t.box.height/2
 		var best *placed
 		for _, r := range panels {
 			if cx >= r.left && cx <= r.left+r.width && cy >= r.top && cy <= r.top+r.height &&
@@ -479,7 +568,7 @@ func cards(shapes, items []*placed, slide pptx.Size) []group {
 	}
 	var groups []group
 	for _, r := range panels { // reading order
-		if len(inside[r]) < 2 {
+		if boxCount(inside[r]) < 2 {
 			continue
 		}
 		g := group{items: inside[r], left: r.left, top: r.top}
@@ -489,6 +578,15 @@ func cards(shapes, items []*placed, slide pptx.Size) []group {
 		groups = append(groups, g)
 	}
 	return groups
+}
+
+// boxCount is the number of text boxes the items come from.
+func boxCount(items []*placed) int {
+	boxes := map[*textBox]bool{}
+	for _, p := range items {
+		boxes[p.box] = true
+	}
+	return len(boxes)
 }
 
 // stacks groups text boxes (in reading order) that are in one column, and keeps
@@ -549,10 +647,11 @@ func rowsOf(groups []group) [][]group {
 	return rows
 }
 
-// claimQuote finds a pull-quote: a text box whose whole text is one opening
+// claimQuote finds a pull-quote: an item whose whole text is one opening
 // quotation mark, at least glyphMin of the slide's height tall. The mark is
-// dropped, the next text with letters is the quote, and every text after that
-// is claimed too, so that none of it can be taken for a title.
+// dropped, the next item with letters is the quote (with the items after it in
+// its text box), and every text after that is claimed too, so that none of it can
+// be taken for a title. The first text box after the quote is the attribution.
 func claimQuote(shapes []*placed, slide pptx.Size) {
 	for i, g := range shapes {
 		if !g.isText() || !isOpeningQuote(g.text) || g.size < glyphMin*slide.Height {
@@ -562,15 +661,22 @@ func claimQuote(shapes []*placed, slide pptx.Size) {
 			if !shapes[j].isText() || letterCount(shapes[j].text) == 0 {
 				continue
 			}
-			g.role, shapes[j].role = roleGlyph, roleQuote
-			first := true
-			for _, p := range shapes[j+1:] {
+			g.role = roleGlyph
+			k := j
+			for ; k < len(shapes) && shapes[k].box == shapes[j].box; k++ {
+				shapes[k].role = roleQuote
+			}
+			var attribution *textBox
+			for _, p := range shapes[k:] {
 				if !p.isText() {
 					continue
 				}
+				if attribution == nil {
+					attribution = p.box
+				}
 				p.role = roleAfterQuote
-				if first {
-					p.role, first = roleAttribution, false
+				if p.box == attribution {
+					p.role = roleAttribution
 				}
 			}
 			return
@@ -689,17 +795,12 @@ func isCaps(s string) bool {
 	return n >= 3
 }
 
-// sizesUnresolved reports whether a text box has text whose font size could not
-// be resolved (Paragraph.Size is 0).
+// sizesUnresolved reports whether an item has a font size that could not be
+// resolved (Paragraph.Size is 0).
 func sizesUnresolved(shapes []*placed) bool {
 	for _, p := range shapes {
-		if p.shape.Kind != pptx.ShapeTextBox {
-			continue
-		}
-		for _, para := range p.shape.Paragraphs {
-			if strings.TrimSpace(paragraphText(para)) != "" && para.Size == 0 {
-				return true
-			}
+		if p.isText() && p.size == 0 {
+			return true
 		}
 	}
 	return false
