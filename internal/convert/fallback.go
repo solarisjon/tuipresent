@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -454,26 +455,36 @@ func claimBullets(shapes []*placed, slide pptx.Size) {
 	}
 }
 
-// group is text boxes that belong together in one column: a stack of boxes
-// that share a column edge or centre.
+// group is text that belongs together in one column: a card, or a stack of
+// boxes that share a column edge or centre.
 type group struct {
-	items     []*placed // in reading order
-	left, top float64   // where the group starts
-	size      float64   // its largest font size
+	items       []*placed // in reading order
+	left, width float64   // where the group is
+	top, bottom float64   // where it starts and ends
+	size        float64   // its largest font size
 }
 
-// columnRow is a row of two to four groups, written as a column layout.
+// alignedWith reports whether two groups share a left edge or a centre, within
+// xTol of the slide's width.
+func (g group) alignedWith(h group, slide pptx.Size) bool {
+	return aligned(g.left, g.width, h.left, h.width, slide)
+}
+
+// columnRow is a column layout: each column holds groups, from top to bottom.
+// A row of a regular grid has one group per column.
 type columnRow struct {
-	groups  []group // left to right
+	columns [][]group // left to right
 	written bool
 }
 
-// blocks are the blocks of each column of the row: its items in reading order
-// by bands.
+// blocks are the blocks of each column of the row: the items of its groups in
+// reading order by bands.
 func (r *columnRow) blocks() [][]string {
-	cells := make([][]string, len(r.groups))
-	for i, g := range r.groups {
-		cells[i] = itemBlocks(inBands(g.items))
+	cells := make([][]string, len(r.columns))
+	for i, col := range r.columns {
+		for _, g := range col {
+			cells[i] = append(cells[i], itemBlocks(inBands(g.items))...)
+		}
 	}
 	return cells
 }
@@ -502,10 +513,12 @@ func itemBlocks(items []*placed) []string {
 	return append(blocks, list.finish()...)
 }
 
-// claimColumns finds the stacks of text boxes that sit side by side and puts
-// each row of two to four of them in a columnRow. A slide whose stacks do not
-// share one pattern of font sizes, or with a row of more than maxColumns, is
-// refused.
+// claimColumns finds the groups of text (cards, or stacks of text boxes) that sit
+// side by side and lays them out as columns. A grid with the same number of
+// groups, two to four, in every row, aligned from row to row, is one column
+// layout per row. Any other groups whose left edges fall into two to four columns
+// are one column layout, each column holding its groups from top to bottom. A
+// slide with a row of more than maxColumns is refused.
 func claimColumns(shapes []*placed, slide pptx.Size) (refusal string) {
 	var rest []*placed
 	for _, p := range shapes {
@@ -520,31 +533,102 @@ func claimColumns(shapes []*placed, slide pptx.Size) (refusal string) {
 	if len(groups) < 2 {
 		return ""
 	}
-	for _, g := range groups[1:] {
-		if !sameTemplate(groups[0], g) {
-			return "the column groups do not share one pattern of font sizes"
+	rows := rowsOf(groups)
+	var layouts []*columnRow
+	switch cols := columnsOf(groups, slide); {
+	case isRegular(rows, slide):
+		for _, row := range rows {
+			r := &columnRow{}
+			for _, g := range row {
+				r.columns = append(r.columns, []group{g})
+			}
+			layouts = append(layouts, r)
+		}
+	case len(cols) <= maxColumns && sideBySide(cols):
+		layouts = append(layouts, &columnRow{columns: cols})
+	default:
+		for _, row := range rows {
+			if len(row) > maxColumns {
+				return fmt.Sprintf("there are more than %d column groups in a row", maxColumns)
+			}
 		}
 	}
-	for _, row := range rowsOf(groups) {
-		if len(row) > maxColumns {
-			return fmt.Sprintf("there are more than %d column groups in a row", maxColumns)
-		}
-		if len(row) < 2 {
-			continue
-		}
-		r := &columnRow{groups: row}
-		for _, g := range row {
-			for _, p := range g.items {
-				p.row = r
+	for _, r := range layouts {
+		for _, col := range r.columns {
+			for _, g := range col {
+				for _, p := range g.items {
+					p.row = r
+				}
 			}
 		}
 	}
 	return ""
 }
 
-// cards groups text boxes by the filled rectangle around them. A text box is in
-// the smallest rectangle that holds its centre, and a rectangle with two or more
-// text boxes is a card.
+// isRegular reports whether rows of groups are a regular grid: every row has the
+// same number of groups, from two to maxColumns, and the groups of each column
+// line up from row to row.
+func isRegular(rows [][]group, slide pptx.Size) bool {
+	n := len(rows[0])
+	if n < 2 || n > maxColumns {
+		return false
+	}
+	for _, row := range rows[1:] {
+		if len(row) != n {
+			return false
+		}
+		for k, g := range row {
+			if !g.alignedWith(rows[0][k], slide) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// sideBySide reports whether two groups in different columns are level with each
+// other for part of their height. Columns whose groups never are, one starting
+// below where the other ends, are a staircase, not columns.
+func sideBySide(cols [][]group) bool {
+	for i, a := range cols {
+		for _, b := range cols[i+1:] {
+			for _, g := range a {
+				for _, h := range b {
+					if g.top < h.bottom && h.top < g.bottom {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// columnsOf clusters groups by left edge or centre (within xTol of the slide's
+// width), the columns from left to right, each from top to bottom.
+func columnsOf(groups []group, slide pptx.Size) [][]group {
+	byLeft := slices.Clone(groups)
+	sort.SliceStable(byLeft, func(i, j int) bool { return byLeft[i].left < byLeft[j].left })
+	var cols [][]group
+next:
+	for _, g := range byLeft {
+		for i := range cols {
+			if g.alignedWith(cols[i][0], slide) {
+				cols[i] = append(cols[i], g)
+				continue next
+			}
+		}
+		cols = append(cols, []group{g})
+	}
+	for _, col := range cols {
+		sort.SliceStable(col, func(i, j int) bool { return col[i].top < col[j].top })
+	}
+	return cols
+}
+
+// cards groups text by the filled rectangle around it. A text box is in the
+// smallest rectangle that holds its centre, and a rectangle with two or more
+// paragraphs (of one text box or of several) is a card.
 func cards(shapes, items []*placed, slide pptx.Size) []group {
 	var panels []*placed
 	for _, p := range shapes {
@@ -570,25 +654,16 @@ func cards(shapes, items []*placed, slide pptx.Size) []group {
 	}
 	var groups []group
 	for _, r := range panels { // reading order
-		if boxCount(inside[r]) < 2 {
+		if len(inside[r]) < 2 {
 			continue
 		}
-		g := group{items: inside[r], left: r.left, top: r.top}
+		g := group{items: inside[r], left: r.left, width: r.width, top: r.top, bottom: r.top + r.height}
 		for _, t := range g.items {
 			g.size = max(g.size, t.size)
 		}
 		groups = append(groups, g)
 	}
 	return groups
-}
-
-// boxCount is the number of text boxes the items come from.
-func boxCount(items []*placed) int {
-	boxes := map[*textBox]bool{}
-	for _, p := range items {
-		boxes[p.box] = true
-	}
-	return len(boxes)
 }
 
 // stacks groups text boxes (in reading order) that are in one column, and keeps
@@ -610,26 +685,14 @@ next:
 		if len(col) < 2 {
 			continue
 		}
-		g := group{items: col, left: col[0].left, top: col[0].top}
+		g := group{items: col, left: col[0].left, width: col[0].width, top: col[0].top}
 		for _, p := range col {
 			g.size = max(g.size, p.size)
+			g.bottom = max(g.bottom, p.box.top+p.box.height)
 		}
 		groups = append(groups, g)
 	}
 	return groups
-}
-
-// sameTemplate reports whether two groups have the same font sizes, box by box.
-func sameTemplate(a, b group) bool {
-	if len(a.items) != len(b.items) {
-		return false
-	}
-	for i := range a.items {
-		if !equalSize(a.items[i].size, b.items[i].size) {
-			return false
-		}
-	}
-	return true
 }
 
 // rowsOf puts groups whose tops are within rowDY of their font size into rows,
@@ -751,8 +814,14 @@ func equalSize(a, b float64) bool { return math.Abs(a-b) <= sameSize*max(a, b) }
 // sameColumn reports whether two text boxes share a left edge or a centre,
 // within xTol of the slide's width.
 func sameColumn(a, b *placed, slide pptx.Size) bool {
+	return aligned(a.left, a.width, b.left, b.width, slide)
+}
+
+// aligned reports whether two things, given by left edge and width, share a left
+// edge or a centre, within xTol of the slide's width.
+func aligned(aLeft, aWidth, bLeft, bWidth float64, slide pptx.Size) bool {
 	tol := xTol * slide.Width
-	return math.Abs(a.left-b.left) <= tol || math.Abs(a.left+a.width/2-b.left-b.width/2) <= tol
+	return math.Abs(aLeft-bLeft) <= tol || math.Abs(aLeft+aWidth/2-bLeft-bWidth/2) <= tol
 }
 
 // centred reports whether the topmost text on the slide starts at centredTop of

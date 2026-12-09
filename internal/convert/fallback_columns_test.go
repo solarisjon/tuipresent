@@ -75,19 +75,21 @@ func stat(x float64, number string, captionSize float64, caption string) []pptxt
 	}
 }
 
-func TestColumnGroupsWithDifferentFontSizesAreRefused(t *testing.T) {
+// Changed from TestColumnGroupsWithDifferentFontSizesAreRefused: groups need not
+// share one pattern of font sizes any more.
+func TestColumnGroupsNeedNotShareAPatternOfFontSizes(t *testing.T) {
 	shapes := []pptxtest.Shape{text(20, 40, 600, 60, 50, "Stats")}
 	shapes = append(shapes, stat(100, "10", 18, "per week")...)
 	shapes = append(shapes, stat(500, "20", 24, "per day")...)
 
 	res := slideOf(t, shapes...)
 
-	want := "Stats\n\n10\n\n20\n\nper week\n\nper day\n"
+	want := "Stats\n===\n\n<!-- column_layout: [1, 1] -->\n\n<!-- column: 0 -->\n\n10\n\nper week\n\n<!-- column: 1 -->\n\n20\n\nper day\n"
 	if res.Markdown != want {
 		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
-	if len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], "slide 1: ") || !strings.Contains(res.Warnings[0], "font sizes") {
-		t.Errorf("warnings = %q, want exactly one 'slide 1: ... font sizes ...'", res.Warnings)
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
 	}
 }
 
@@ -108,7 +110,9 @@ func TestMoreThanFourColumnGroupsInARowAreRefused(t *testing.T) {
 	}
 }
 
-func TestColumnGroupsWithADifferentNumberOfTextBoxesAreRefused(t *testing.T) {
+// Changed from TestColumnGroupsWithADifferentNumberOfTextBoxesAreRefused: groups
+// need not have the same number of text boxes any more.
+func TestColumnGroupsNeedNotHaveTheSameNumberOfTextBoxes(t *testing.T) {
 	shapes := []pptxtest.Shape{text(20, 40, 600, 60, 50, "Stats")}
 	shapes = append(shapes, stat(100, "10", 18, "per week")...)
 	shapes = append(shapes, stat(500, "20", 18, "per day")...)
@@ -116,12 +120,12 @@ func TestColumnGroupsWithADifferentNumberOfTextBoxesAreRefused(t *testing.T) {
 
 	res := slideOf(t, shapes...)
 
-	want := "Stats\n\n10\n\n20\n\nper week\n\nper day\n\n(estimate)\n"
+	want := "Stats\n===\n\n<!-- column_layout: [1, 1] -->\n\n<!-- column: 0 -->\n\n10\n\nper week\n\n<!-- column: 1 -->\n\n20\n\nper day\n\n(estimate)\n"
 	if res.Markdown != want {
 		t.Errorf("markdown:\n%s\nwant:\n%s", res.Markdown, want)
 	}
-	if len(res.Warnings) != 1 {
-		t.Errorf("warnings = %q, want exactly one", res.Warnings)
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
 	}
 }
 
