@@ -4,6 +4,8 @@ All notable changes to tuipresent are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [1.0.0-rc3] - 2026-12-09
+
 ### Added
 
 - `-import deck.pptx` converts a PowerPoint file into a tuipresent deck. It writes `<input stem>.md` in the current directory and the pictures to `<output stem>_assets/` (`image01.png`, `image02.jpg`, ...). Titles, subtitles, bullet and numbered lists, tables, pictures and speaker notes are converted; fonts, colors, shapes, animations, slide transitions, charts, SmartArt, OLE objects and hidden slides are not. The first slide is an ordinary slide, and the only front matter written is `theme:` with `-theme`. Each skipped or guessed item is a `slide N: message` line on stderr, with `slide N: overflows` lines from a `-check` style measurement, all sorted by slide; stdout is one summary line. Exit `0` is success (warnings allowed), `1` the file cannot be converted or the produced deck failed its own check, `2` usage. Legacy `.ppt`, Strict OOXML and password-protected files are refused. `-out`, `-force`, `-dry-run`, `-theme`, `-w` and `-h` also apply to `-import`. Slides with no text placeholders (including the script-made kind, where a heading and its bullets share a text box and bullets are typed as `•  `) go through a layout-guessing layer that is experimental and was fitted to one deck made with PptxGenJS; the placeholder path was tested in LibreOffice only. See [Converting from PowerPoint](docs/guide/sharing.md#converting-from-powerpoint).
