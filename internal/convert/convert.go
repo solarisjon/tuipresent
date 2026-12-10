@@ -46,6 +46,7 @@ func Deck(p *pptx.Presentation, opt Options) (Result, error) {
 	var res Result
 	var chunks []string
 	c := &converter{res: &res, p: p, opt: opt, assets: map[pptx.ImageRef]string{}}
+	c.findChrome()
 	for i, s := range p.Slides {
 		if s.Hidden {
 			c.warn(i+1, "hidden slide skipped")
@@ -76,6 +77,9 @@ type converter struct {
 	// undrawn are the pictures of the slide being converted that tuipresent
 	// cannot draw, for one warning per format when the slide is done.
 	undrawn []undrawnPicture
+	// chrome are the texts repeated at the top or bottom of several slides, by
+	// chromeKey, which the slides that guess their structure leave out.
+	chrome map[string]bool
 }
 
 // undrawnPicture is a picture in a format tuipresent cannot draw.

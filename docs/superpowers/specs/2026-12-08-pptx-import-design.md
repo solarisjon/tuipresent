@@ -99,7 +99,7 @@ Conservative on purpose: guess only what the sample showed to be recoverable, an
 
 Everything left is paragraphs in y-then-x order (reading order by geometry; the z-order of a PptxGenJS-style deck is only mostly reading order).
 
-Refuse to guess, emit plain paragraphs and one warning: a title-size tie; column groups with differing templates or more than 4 clusters in a row; connector or diagram slides; mixed-size multi-paragraph shapes; overlapping text boxes; any slide where a font size cannot be resolved.
+Refuse to guess, emit plain paragraphs and one warning: a title-size tie; connector or diagram slides; overlapping text boxes; any slide where a font size cannot be resolved. (Mixed font sizes inside one text box, groups of differing shape, and more than 4 groups in a row used to refuse; real decks showed that was too strict, see 5.10.)
 
 ### 5.4 Policy defaults
 
@@ -175,6 +175,17 @@ Not in the first draft of this spec, kept because a test or a review showed it w
 - The reader also limits XML elements per part (2,000,000) and group nesting (64), beyond the four limits of section 4, and every asset is written through a temporary file and a rename, as the deck is.
 - A comparison layout with four body placeholders (a heading and its content on each side) becomes two columns of two.
 - An empty notes body (PowerPoint writes one when the notes pane was opened and left blank) is not a note: nothing is written and it is not counted.
+
+### 5.10 Refinement after a real deck
+
+A script-made PowerPoint deck (every slide only text boxes and filled rectangles) was refused on 7 of 11 slides. What changed:
+
+- **Items are paragraphs.** Each non-blank paragraph of a text box is its own item, with its own font size and an estimated top (`box.top` plus the earlier paragraphs' `size * 1.2 * lines`, `lines` from `runes * 0.5 * size / box.width`). A heading and its bullets in one box no longer mix sizes. Items of one box stay together.
+- **Typed bullets.** A paragraph with no real bullet that starts with `•`, `●`, `▪`, `■`, `◦`, `‣`, `∙`, or ASCII `-` or `*`, then whitespace, is a level-0 list item; the glyph is stripped. This applies to the placeholder path too. A bullet glyph alone is dropped.
+- **Panels.** A shape with no text in it is a decoration whatever its text body (the reader change), so a filled rectangle behind a card is seen. A card is a panel holding two or more paragraphs.
+- **Grids.** A regular grid keeps consecutive rows (5.3). An irregular grid whose groups line up in 2 to 4 columns is one `column_layout` per slide with each column's groups stacked top to bottom, guarded so groups that are not side by side, or that reach over another column, are not columns. Anything else is written group after group in row-band reading order. No template match is required and nothing refuses for the number of groups.
+- **Reading order inside a card or group** is by row bands (a box joins a band while its top is above the band's bottom; a band is read left to right).
+- **Chrome.** Text repeated verbatim (case and spacing ignored) in the top or bottom tenth of three or more slides that guess their structure is left out, with one warning per text naming the band and the slides.
 
 ## 6. Deck assembly
 

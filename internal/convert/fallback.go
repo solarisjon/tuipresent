@@ -164,7 +164,7 @@ func (c *converter) fallbackChunk(s pptx.Slide, n int) (string, bool) {
 				width: sh.Frame.Width * size.Width, height: sh.Frame.Height * size.Height}
 			if sh.Kind == pptx.ShapeTextBox {
 				box := &textBox{left: p.left, top: p.top, width: p.width, height: p.height}
-				if !offSlide(box, size) {
+				if !offSlide(box, size) && !c.isChrome(sh) {
 					shapes = append(shapes, textItems(sh, box)...)
 				}
 				continue
