@@ -3,3 +3,4 @@ bin/
 .claude/worktrees/
 .DS_Store
 dist/
+.claude/skills/
